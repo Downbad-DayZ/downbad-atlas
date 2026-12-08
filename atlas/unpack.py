@@ -458,6 +458,10 @@ def bundle_models(models, game, addons_dir, cls, log=print, brand=False):
                 pos += size
 
     ref = re.compile(rb"[A-Za-z0-9_\-\\/. ]{2,180}\.(?:paa|rvmat|p3d)", re.I)
+    # A model can be put together from other models attached to it (a dish on its tower, sails on a ship). Those
+    # are named inside it as "proxy:\folder\name.001", without ".p3d", so they need their own search.
+    attached = re.compile(rb"proxy:([\x20-\x7e]{3,200}?)\.\d{1,4}(?=\x00)")
+    parts_of = {}                 # model -> the attached-model names found in it, exactly as written
     need, missing, queue, seen = {}, [], [m.lower().lstrip("\\") for m in models], set()
     while queue:
         path = queue.pop()
@@ -478,6 +482,13 @@ def bundle_models(models, game, addons_dir, cls, log=print, brand=False):
                 data = _read_entry(src)
             except Exception:
                 continue
+            if path.endswith(".p3d"):
+                for raw in set(attached.findall(data)):
+                    part = raw.decode("latin-1").replace("/", "\\").strip().lstrip("\\").lower() + ".p3d"
+                    if part.split("\\")[0] in by_top:
+                        parts_of.setdefault(path, set()).add(raw)
+                        if part not in seen:
+                            queue.append(part)
             for m in ref.findall(data):
                 r = m.decode("latin-1").replace("/", "\\").strip().lstrip("\\").lower()
                 first, _, rest = r.partition("\\")
@@ -522,6 +533,12 @@ def bundle_models(models, game, addons_dir, cls, log=print, brand=False):
         if rename and path.endswith((".p3d", ".rvmat")):
             data = _read_entry(src)
             changed = ref.sub(rewrite, data)
+            for raw in parts_of.get(path, ()):          # attached models: point them at the map's own copies too
+                text = raw.decode("latin-1")
+                lead = len(text) - len(text.lstrip("\\/"))
+                first = text[lead:].replace("/", "\\").split("\\")[0]
+                if first.lower() in rename:
+                    changed = changed.replace(raw, (text[:lead] + rename[first.lower()] + text[lead + len(first):]).encode("latin-1"))
             if len(changed) != len(data):
                 raise RuntimeError(f"renaming changed the size of {path}")
             blobs[(new_top, rel)] = changed
@@ -537,6 +554,13 @@ def bundle_models(models, game, addons_dir, cls, log=print, brand=False):
     # a file named inside a model but found nowhere is usually a leftover name, so only real model misses matter
     placed = {x.lower().lstrip("\\") for x in models}
     lost_models = sorted(m for m in missing if m in placed)
+    all_parts = {r.decode("latin-1").replace("/", "\\").strip().lstrip("\\").lower() + ".p3d" for s in parts_of.values() for r in s}
+    lost_parts = sorted(m for m in missing if m in all_parts)
+    if all_parts:
+        log(f"Mod objects: {len(parts_of)} of the placed models are put together from attached models; "
+            f"{len(all_parts) - len(lost_parts)} attached models now travel with the map."
+            + (f" WARNING: {len(lost_parts)} could not be found in any installed mod, so parts of those objects will "
+               f"be missing: {', '.join(lost_parts[:6])}" if lost_parts else ""))
     # textures a copied model names that no installed mod has: these are what show up plain grey in game
     lost_tex = sorted(m for m in missing if m.endswith(".paa") and m not in placed)
     return total, lost_models, sorted(tops), lost_tex
