@@ -117,6 +117,55 @@ def on_slope(pos, yaw_deg, scale, ground, lift=0.0, reach=2.5):
     return tuple(float(v) for v in np.concatenate([side * sc, up * sc, fwd * sc, p]))
 
 
+def read_arc(path, objects, log=lambda m: None):
+    """The .arc file Architect saves next to a .dze: one line per object, in the same order, with what only the
+    running game knows - its exact transform ("x": side, up, forward, position), the model it is drawn with ("m"),
+    the height of the land under it when saved ("g") and the land's own up direction there ("n"). Returns a list
+    lined up with `objects`, or None when there is no such file or it was saved at a different time than the .dze."""
+    import json
+    if not os.path.isfile(path):
+        return None
+    rows = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            head = json.loads(f.readline() or "{}")
+            if not isinstance(head, dict) or not head.get("arc"):
+                raise ValueError("not an .arc file")
+            for line in f:
+                line = line.strip()
+                if line:
+                    rows.append(json.loads(line))
+    except (OSError, ValueError) as e:
+        log(f"Note: {os.path.basename(path)} could not be read ({e}). The .dze is used on its own.")
+        return None
+    name = os.path.basename(path)
+    if len(rows) != len(objects):
+        log(f"Note: {name} lists {len(rows):,} objects but its .dze has {len(objects):,}. They were saved at different "
+            "times, so the .arc is ignored. Save the build again in Architect to get a matching pair.")
+        return None
+    for r, (_t, pos, _ori, _sc) in zip(rows, objects):
+        x = r.get("x") or []
+        if len(x) != 12 or len(pos) != 3 or not all(math.isfinite(float(v)) for v in x) \
+                or max(abs(float(x[9 + i]) - float(pos[i])) for i in range(3)) > 0.05:
+            log(f"Note: {name} does not line up with its .dze (an object is in a different place). The .arc is ignored. "
+                "Save the build again in Architect to get a matching pair.")
+            return None
+    # the transforms must use the directions Atlas expects (side, up, forward): check on objects standing level
+    off = []
+    for r, (_t, pos, ori, sc) in zip(rows, objects):
+        if len(ori) == 3 and abs(float(ori[1])) < 0.01 and abs(float(ori[2])) < 0.01 and abs(float(sc or 1.0) - 1.0) < 1e-4:
+            want = matrix(pos, ori, 1.0)
+            off.append(max(abs(float(r["x"][i]) - want[i]) for i in range(9)))
+            if len(off) >= 400:
+                break
+    if off and float(np.median(off)) > 0.02:
+        log(f"Note: the transforms in {name} are not laid out the way Atlas expects, so positions and rotations are "
+            "taken from the .dze as before. (Its land readings are still used.)")
+        for r in rows:
+            r["_plain"] = True
+    return rows
+
+
 def counter_slope(mat, ground, reach=2.5, slope=None):
     """The same placement, turned back by the slope of the land under it.
 
@@ -142,6 +191,55 @@ def counter_slope(mat, ground, reach=2.5, slope=None):
     v = np.asarray(mat[:9], dtype=np.float64).reshape(3, 3)
     out = (Q @ v.T).T
     return tuple(float(a) for a in out.reshape(9)) + tuple(float(a) for a in mat[9:12]), deg
+
+
+def _calibrate(ready, ground, slope, log, name):
+    """Check Atlas's reading of the land's slope against the game's own, object by object, and use whichever way
+    of reading it matches the game best. Also says where the land is no longer what the build was made on."""
+    if not ground:
+        return slope
+    ways = {"average": None}
+    if slope:
+        ways["triangle"] = slope
+        ways["other triangle"] = lambda x, z: slope(x, z, True)
+    err = {k: [] for k in ways}
+    moved = []
+    for _model, pos, _ori, _sc, _id, _exact, a in ready:
+        if not a or len(a.get("n") or []) != 3 or a.get("g") is None:
+            continue
+        x, z = float(a["x"][9]), float(a["x"][11])
+        diff = float(ground(x, z)) - float(a["g"])
+        if abs(diff) > 0.3:
+            moved.append((abs(diff), diff, x, z))
+            continue
+        if abs(diff) > 0.03:
+            continue
+        n = np.asarray(a["n"], dtype=np.float64)
+        if n[1] <= 0.2 or n[1] > 0.99996:            # level land tells nothing about how the slope is read
+            continue
+        n /= np.linalg.norm(n)
+        for k, fn in ways.items():
+            if fn:
+                gx, gz = fn(x, z)
+            else:
+                gx = (ground(x + 2.5, z) - ground(x - 2.5, z)) / 5.0
+                gz = (ground(x, z + 2.5) - ground(x, z - 2.5)) / 5.0
+            m = np.array([-gx, 1.0, -gz]); m /= np.linalg.norm(m)
+            err[k].append(math.degrees(math.acos(max(-1.0, min(1.0, float(m @ n))))))
+    if moved:
+        moved.sort(reverse=True)
+        log(f"Edits: at {len(moved):,} objects in {name} the land is now more than 30 cm higher or lower than when the build "
+            f"was saved (most: {moved[0][1]:+.1f} m at position {moved[0][2]:.0f} / {moved[0][3]:.0f}). Objects are kept at their "
+            "saved height; look at those spots in the 3D Studio.")
+    best = slope
+    if err["average"]:
+        score = {k: float(np.median(v)) for k, v in err.items() if v}
+        pick = min(score, key=score.get)
+        best = None if pick == "average" else ways[pick]
+        log(f"Edits: the land's slope was checked against the game's own reading at {len(err['average']):,} objects. "
+            + ", ".join(f"{k}: off by {v:.2f} degrees" for k, v in sorted(score.items(), key=lambda kv: kv[1]))
+            + f". Using '{pick}'.")
+    return best
 
 
 def fit_land(h, size_m, pavement, log=lambda m: None, most=1.5, sea=0.3):
@@ -294,12 +392,13 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
             log(f"Note: {os.path.basename(path)} was made on the map '{data['world']}', not this one. It was skipped.")
             continue
         out["files"] += 1
+        arc = read_arc(path[:-4] + ".arc", data["objects"], log)
         baked = 0
         left = {}
         # pieces that follow the slope: how far above the land each model's own origin sits, measured on the
         # pieces that already lie on level ground in this file
         lift, laid, kept, ready = {}, 0, 0, []
-        countered, steepest = 0, 0.0
+        countered, steepest, named = 0, 0.0, 0
         base = os.path.basename(path)
         for n_obj, (t, pos, ori, sc) in enumerate(data["objects"]):
             if len(pos) != 3 or len(ori) != 3:
@@ -314,6 +413,7 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
                 changed += 1
             low = t.lower()
             model = None
+            a = arc[n_obj] if arc and not ch else None
             if low.endswith(".p3d"):
                 model = low
             else:
@@ -334,27 +434,37 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
                 found, fixed = classmodels.model_of(classes, t)
                 if fixed:
                     model = found
+            if model is None and a:
+                # the game itself told Architect which model this object is drawn with
+                m = str(a.get("m") or "").lower().replace("/", "\\").lstrip("\\")
+                if m.endswith(".p3d") and "\\" in m:
+                    model = m
+                elif m[:-4] in by_stem or m in by_stem:
+                    model = by_stem.get(m[:-4]) or by_stem.get(m)
+                named += model is not None
             if model is None:
                 left[t] = left.get(t, 0) + 1
                 out["server"].append(dict(name=t, pos=[round(float(v), 3) for v in pos],
                                           ypr=[round(float(v), 3) for v in ori], scale=round(float(sc or 1.0), 3),
                                           enableCEPersistency=0))
                 continue
-            ready.append((model, pos, ori, sc, f"{base}#{n_obj}", exact))
+            ready.append((model, pos, ori, sc, f"{base}#{n_obj}", exact, a))
             baked += 1
             if not any(k in model for k in NO_CLEAR):
                 r = float(np.clip(0.5 * size.get(model, 5.0) * (sc or 1.0) * 0.9, 1.5, 30.0))
                 out["clear"].append((float(pos[0]), float(pos[2]), r))
         if ground and follow:
             seen = {}
-            for model, pos, ori, sc, _id, exact in ready:
+            for model, pos, ori, sc, _id, exact, _a in ready:
                 # only flat pieces (pavement, panels): a wall or a building is never leaned over
                 if tall.get(model, 0.0 if any(k in model for k in HUGS_GROUND) else 9.0) <= FLAT_PIECE and follows_slope(model, work_drive):
                     seen.setdefault(model, [])
                     if not exact:
                         seen[model].append(float(pos[1]) - float(ground(float(pos[0]), float(pos[2]))))
             lift = {m: float(np.median([d for d in v if abs(d) < 0.6] or [0.0])) for m, v in seen.items()}
-        for model, pos, ori, sc, oid, exact in ready:
+        use_slope = _calibrate(ready, ground, slope, log, base) if arc else slope
+        for model, pos, ori, sc, oid, exact, a in ready:
+            saved = tuple(float(v) for v in a["x"]) if a and not a.get("_plain") else None     # the game's own transform, when Architect saved it
             above = float(pos[1]) - float(ground(float(pos[0]), float(pos[2]))) if model in lift else 0.0
             level = abs(float(ori[1])) < 0.5 and abs(float(ori[2])) < 0.5
             # Laid along the slope only when the builder left it lying level on the land. A piece set on a platform,
@@ -363,7 +473,7 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
                 out["objects"].append((on_slope(pos, ori[0], sc, ground, above if exact else lift[model]), model))
                 laid += 1
             elif counter and ground and follows_slope(model, work_drive):
-                m12, deg = counter_slope(matrix(pos, ori, sc), ground, slope=slope)
+                m12, deg = counter_slope(saved or matrix(pos, ori, sc), ground, slope=use_slope)
                 out["objects"].append((m12, model))
                 countered += deg >= 0.15
                 steepest = max(steepest, deg)
@@ -372,7 +482,7 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
                 continue
             else:
                 kept += model in lift
-                out["objects"].append((matrix(pos, ori, sc), model))
+                out["objects"].append((saved or matrix(pos, ori, sc), model))
                 if level and model in top and tall.get(model, 9.0) <= FLAT_PIECE and any(k in model for k in PAVEMENT):
                     # level pavement, kept exactly as saved: the land must not cover it (see fit_land)
                     out["pavement"].append((float(pos[0]), float(pos[2]), float(pos[1]) + top[model] * (sc or 1.0),
@@ -388,10 +498,13 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
         if kept:
             log(f"Edits: {kept:,} pieces of pavement sit on platforms, piers or raised floors, or were tilted by hand. "
                 "Those are built in exactly as saved.")
+        if arc:
+            log(f"Edits: {os.path.basename(path)[:-4]}.arc found. Every object is built in with the game's own position and "
+                "rotation from Architect." + (f" {named:,} objects Atlas could not name were matched through it." if named else ""))
         if countered:
             log(f"Edits: {countered:,} pieces that the game leans to the land (pavement, kerbs, some walls) lie over "
                 f"sloping ground (up to {steepest:.1f} degrees). They are turned back by that slope so they come out as "
-                "the editor file has them. This is new in 1.3.1 and still being checked in game.")
+                "the editor file has them.")
         log(f"Edits: {baked:,} objects from {os.path.basename(path)} are built into the map"
             + (f", {len(data['deleted'])} trees it removed are left out" if data["deleted"] else "") + ".")
     if changed or removed:
