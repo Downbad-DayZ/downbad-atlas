@@ -5,7 +5,8 @@ import sys
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from . import pipeline, planner, build, assets, unpack, roles, harvest, painter
+from . import pipeline, planner, build, assets, unpack, roles, harvest, painter, edits, studio
+from urllib.parse import parse_qs, urlparse
 from .locations import TYPES
 from . import appdirs as _dirs
 
@@ -46,6 +47,18 @@ def load_settings():
             return json.load(f)
     except (OSError, ValueError):
         return {}
+
+
+def migrate_settings():
+    """Settings written before version 1.0 had no switch for copying mod models into a map: those maps were built
+    with it on, so it stays on for them. A fresh install starts with it off."""
+    s = load_settings()
+    if s and "bundle_mods" not in s and any(k in s for k in ("output_dir", "asset_folders", "mods_off")):
+        s["bundle_mods"] = True
+        try:
+            save_settings(s)
+        except OSError:
+            pass
 
 
 def save_settings(s):
@@ -209,13 +222,23 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             with open(os.path.join(HERE, "ui", "index.html"), "rb") as f:
                 return self._send(f.read(), ctype="text/html; charset=utf-8")
-        if path in ("/studio", "/ui/three.module.min.js"):
-            name = "studio.html" if path == "/studio" else "three.module.min.js"
-            with open(os.path.join(HERE, "ui", name), "rb") as f:
-                return self._send(f.read(), ctype="text/html; charset=utf-8" if path == "/studio" else "text/javascript", cache=path != "/studio")
+        if path == "/studio":
+            with open(os.path.join(HERE, "ui", "studio.html"), "rb") as f:
+                return self._send(f.read(), ctype="text/html; charset=utf-8")
+        if path == "/favicon.ico" or path.startswith("/ui/"):
+            # the program's own bundled files (scripts, styles, pictures); names are checked, nothing else is served
+            import re as _re
+            rel = "favicon.ico" if path == "/favicon.ico" else path[4:]
+            kinds = {"js": "text/javascript", "css": "text/css", "png": "image/png", "ico": "image/x-icon"}
+            ext = rel.rsplit(".", 1)[-1].lower()
+            if not _re.fullmatch(r"(images/)?[A-Za-z0-9_.\-]+", rel) or ".." in rel or ext not in kinds:
+                return self._send(dict(error="not found"), 404)
+            try:
+                with open(os.path.join(HERE, "ui", *rel.split("/")), "rb") as f:
+                    return self._send(f.read(), ctype=kinds[ext], cache=True)
+            except OSError:
+                return self._send(dict(error="not found"), 404)
         if path in ("/api/studio/library", "/api/studio/placed"):
-            from urllib.parse import parse_qs, urlparse
-            from . import assets, edits, painter
             if path.endswith("library"):
                 lib = assets.load(APP_DIR) or {}
                 rows = [[m["p"], m.get("cat") or "other"] + [round(float(v), 2) for v in list(m["min"]) + list(m["max"])]
@@ -223,20 +246,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(dict(models=rows), cache=True)
             return self._send(dict(items=edits.placed(painter._cls(parse_qs(urlparse(self.path).query).get("cls", [""])[0]))))
         if path in ("/api/studio/objects", "/api/studio/plan"):
-            from urllib.parse import parse_qs, urlparse
-            from . import studio
             cls_ = parse_qs(urlparse(self.path).query).get("cls", [""])[0]
             if path.endswith("objects"):
                 return self._send(studio.objects_bytes(load_settings(), cls_), ctype="application/octet-stream")
             return self._send(studio.plan_last(cls_))
         if path == "/api/studio/shapes":
-            from urllib.parse import parse_qs, urlparse
-            from . import studio
             cls_ = parse_qs(urlparse(self.path).query).get("cls", [""])[0]
-            return self._send(dict(studio.state(cls_), stamp=studio.stamp(load_settings(), cls_)))
+            st_ = load_settings()
+            info = pipeline.project_info(st_, cls_)
+            return self._send(dict(studio.state(cls_), stamp=studio.stamp(st_, cls_), name=info.get("name") or cls_,
+                                   island_plan=bool(info.get("island_plan"))))
         if path in ("/api/studio/heights", "/api/studio/picture"):
-            from urllib.parse import parse_qs, urlparse
-            from . import studio
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             try:
                 if path.endswith("heights"):
@@ -254,6 +274,7 @@ class Handler(BaseHTTPRequestHandler):
                 rows = [(False, bad)] + rows
             return self._send(dict(version=pipeline.VERSION, windows=sys.platform == "win32",
                                    installed=_dirs.FROZEN, admin=_dirs.is_admin(), data_dir=APP_DIR,
+                                   steps=build.setup_steps(s, bool(assets.load(APP_DIR))),
                                    update=dict(UPDATE) or None,
                                    checks=[dict(ok=ok, text=t) for ok, t in rows], settings=public_settings(s),
                                    library=library_summary(), mod_assets=mods_summary(s), places=places_summary(),
@@ -264,7 +285,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/mods":
             return self._send(dict(mods=installed_mods(load_settings())))
         if path in ("/api/paint", "/api/tile"):
-            from urllib.parse import parse_qs, urlparse
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             try:
                 if path == "/api/tile":
@@ -293,16 +313,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Host", "").split(":")[0] not in ("127.0.0.1", "localhost"):
             return self._send(dict(error="forbidden"), 403)
         if self.path.startswith("/api/studio/placed"):
-            from urllib.parse import parse_qs, urlparse
-            from . import edits, painter
             try:
                 cls = painter._cls(parse_qs(urlparse(self.path).query).get("cls", [""])[0])
                 return self._send(dict(ok=True, saved=edits.save_placed(cls, self._body().get("items"))))
             except (OSError, ValueError, KeyError, TypeError) as e:
                 return self._send(dict(error=str(e)), 400)
         if self.path.startswith("/api/studio/shapes") or self.path.startswith("/api/studio/lock"):
-            from urllib.parse import parse_qs, urlparse
-            from . import studio
             try:
                 q = parse_qs(urlparse(self.path).query)
                 cls = q.get("cls", [""])[0]
@@ -314,8 +330,6 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError) as e:
                 return self._send(dict(error=str(e)), 400)
         if self.path.startswith("/api/studio/save"):
-            from urllib.parse import parse_qs, urlparse
-            from . import studio
             try:
                 cls = parse_qs(urlparse(self.path).query).get("cls", [""])[0]
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -427,9 +441,13 @@ class Handler(BaseHTTPRequestHandler):
                     st = load_settings()
                     out_dir = st.get("output_dir") or os.path.join(APP_DIR, "output")
                     r = dict(r, play=os.path.join(out_dir, "Play-" + os.path.basename(str(data.get("cls") or "")) + ".bat"))
+                if data.get("what") in ("lots", "output") and data.get("cls"):
+                    out_dir = load_settings().get("output_dir") or os.path.join(APP_DIR, "output")
+                    cls_ = painter._cls(data.get("cls"))
+                    r = dict(r, lots=os.path.join(out_dir, cls_ + "-building-lots.txt"), output=out_dir)
                 if data.get("what") == "roles":
                     r = dict(r, roles=os.path.join(APP_DIR, "library", roles.SHEET))
-                target = {"roles": r.get("roles"), "play": r.get("play"), "launcher": r.get("launcher"), "output": r.get("output"), "project": r.get("project"),
+                target = {"lots": r.get("lots"), "roles": r.get("roles"), "play": r.get("play"), "launcher": r.get("launcher"), "output": r.get("output"), "project": r.get("project"),
                           "log": r.get("log"), "locations": r.get("locations")}.get(data.get("what"))
                 if target and os.path.exists(target) and hasattr(os, "startfile"):
                     os.startfile(target)  # noqa: only paths this app created
@@ -579,6 +597,7 @@ def main(port=8765, open_browser=True):
         _message(bad + "\n\nPut the path of a folder you can write to in a file called data_folder.txt next to DownBadAtlas.exe.")
         if frozen:
             return
+    migrate_settings()
     if frozen:
         # one copy at a time: if Atlas is already running, show that one instead of starting another
         running = _find_running(port)

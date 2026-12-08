@@ -65,13 +65,36 @@ dialog::backdrop{background:rgba(0,0,0,.65)}
 .ptk.on{border-color:var(--teal);background:rgba(47,214,193,.12);color:var(--text)}
 </style>
 
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/ui/leaflet.css">
+<script src="/ui/leaflet.js"></script>
+<style>
+.steps{list-style:none;margin:0;padding:0}.steps li{display:flex;gap:14px;padding:12px 0;border-top:1px solid var(--line)}.steps li:first-child{border-top:0}
+.steps .dot{width:26px;height:26px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;margin-top:1px}
+.steps .ok .dot{background:rgba(95,224,138,.16);color:var(--ok)}.steps .todo .dot{background:rgba(255,122,122,.16);color:var(--bad)}
+.steps .t{font-weight:600}.steps .how{color:var(--dim);font-size:14.5px;margin-top:3px;max-width:820px}.steps .found{color:var(--dim);font-size:13px;font-family:Consolas,monospace}
+.mapcard{border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:0 0 12px;background:var(--panel2)}
+.mapcard .top{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}.mapcard .nm{font-size:17px;font-weight:650}
+.mapcard .meta{color:var(--dim);font-size:13.5px}.mapcard .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
+.mapcard .pend{margin-top:10px;border-left:3px solid var(--warn);background:#272211;padding:8px 12px;border-radius:8px;font-size:14px}
+.tag{display:inline-block;border:1px solid var(--line2);border-radius:20px;padding:1px 10px;font-size:12.5px;color:var(--dim)}
+.hint{color:var(--dim);font-size:12.5px;margin-top:4px;line-height:1.4}
+.choice{display:block;border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:0 0 10px;cursor:pointer;background:var(--panel2)}
+.choice.sel{border-color:var(--teal);background:rgba(47,214,193,.07)}.choice b{font-size:15.5px}.choice span{display:block;color:var(--dim);font-size:14px;margin-top:3px}
+.choice input{width:auto;margin-right:8px}
+.guide h3{margin:26px 0 6px;font-size:16.5px}.guide h3:first-child{margin-top:0}.guide p,.guide li{color:#c5d0d4;font-size:15px;max-width:860px}.guide ol,.guide ul{padding-left:22px;margin:6px 0}
+.guide li{margin:4px 0}.guide .k{display:inline-block;border:1px solid var(--line2);border-radius:6px;padding:0 7px;font-size:13px;color:var(--text);background:var(--panel2)}
+details.more{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}details.more>summary{cursor:pointer;color:var(--teal);font-weight:600}
+.next{border:1px solid var(--teal2);background:#10272a;border-radius:12px;padding:16px 18px;margin-top:16px}.next h3{margin:0 0 8px;font-size:16px}.next ol{margin:0;padding-left:22px}.next li{margin:5px 0;color:#c5d0d4}
+#ptSide{width:244px;flex:none;max-height:calc(100vh - 190px);overflow-y:auto;padding-right:6px}
+#ptAbout{border-left:3px solid var(--teal2);background:#10272a;padding:8px 10px;border-radius:8px;font-size:13px;margin:8px 0 4px;min-height:54px}
+dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-type{margin-top:8px}
+</style>
 </head>
 <body>
 <header>
   <h1>DownBad <span>Atlas</span></h1><span class="ver" id="ver"></span>
-  <nav class="tabs"><button id="tHome" class="on" onclick="tab('Home')">My maps</button><button id="tBuild" onclick="tab('Build')">New map</button><button id="tLib" onclick="tab('Lib')">Assets</button><button id="tPaint" class="hide" onclick="tab('Paint')">Paint</button></nav><span class="sp"></span>
+  <nav class="tabs"><button id="tHome" class="on" onclick="tab('Home')">My maps</button><button id="tBuild" onclick="tab('Build')">New map</button><button id="tLib" onclick="tab('Lib')">Assets</button><button id="tGuide" onclick="tab('Guide')">Guide</button><button id="tPaint" class="hide" onclick="tab('Paint')">Paint</button></nav><span class="sp"></span>
   <span id="setupBadge" class="ver"></span>
   <a id="updBadge" class="ver hide" target="_blank" rel="noopener" style="color:var(--ok);text-decoration:underline"></a>
   <button class="ghost" onclick="openSettings()">Settings</button>
@@ -79,19 +102,38 @@ dialog::backdrop{background:rgba(0,0,0,.65)}
 </header>
 <main>
 <div id="tabHome">
+<section id="setupCard" class="hide">
+  <h2>Getting started</h2>
+  <p class="sub">Atlas builds maps with Bohemia's own DayZ Tools, so a few things have to be in place first. Work down the list; each line turns green when it is done. This only needs doing once per PC.</p>
+  <ul class="steps" id="setupSteps"></ul>
+  <div class="row top"><button onclick="recheck()">Check again</button><button class="ghost" onclick="openSettings()">Open Settings</button><span id="setupState" class="ver"></span></div>
+</section>
 <section>
   <h2>Your maps</h2>
-  <p class="sub">Every map you have built. <b>Update</b> builds it again with the same land and the same sites, and picks up whatever has changed since: new trees, ground textures, added mods. <b>Paint</b> opens the map picture so you can paint roads, ground, trees, rocks and flat areas onto it. <b>Play</b> opens it in the game. <b>Picture</b> saves an image of the map (and a Steam-sized one) to the output folder. <b>Rename</b> builds the same map again under a new name and then removes the old one. <b>Remove</b> deletes a map for good, including its project and location files; click it twice to confirm.</p>
+  <p class="sub">Every map you have built on this PC. A map is never finished in one go: you build it, look at it in the game, change it in the 3D Studio or the painter, and press <b>Update</b> to build the changes in.</p>
   <div id="mapList"><p class="sub">Looking for maps...</p></div>
   <div class="row top"><button class="primary" onclick="tab('Build')">+ Make a new map</button><span id="homeState" class="ver"></span></div>
   <div class="bar"><i id="homeBar"></i></div>
   <p class="sub" id="homeLine" style="margin:0;font-family:Consolas,monospace;font-size:13px;min-height:18px"></p>
+  <details class="more"><summary>What each button does</summary>
+  <p class="sub" style="margin-top:10px"><b>Update</b> builds the map again with the same land, and builds in everything changed since: sculpting and shapes from the 3D Studio, paint, newly added mods. Close the game first if the map is open in it.<br>
+  <b>Play</b> starts DayZ on the map with a test character, so you can walk around. It appears after the first full build.<br>
+  <b>3D Studio</b> shows the land in 3D. Raise, lower, smooth and flatten it, draw lakes, rivers, mountains and airfields, and place objects.<br>
+  <b>Paint</b> opens the map from above. Paint roads, ground types, trees, rocks and flat building areas onto it.<br>
+  <b>Building lots</b> opens the list of flat spots Atlas prepared for your builders, with their positions (maps planned by Atlas only).<br>
+  <b>Picture</b> saves a large image of the map and a Steam Workshop sized one to the output folder.<br>
+  <b>Output folder</b> holds the finished mod (the folder starting with @), the test mission and the build log.<br>
+  <b>Rename</b> builds the same map again under a new name and then removes the old one.<br>
+  <b>Remove</b> deletes a map for good, including its project files. Click it twice to confirm.</p></details>
 </section>
 <section>
-  <h2>How Atlas works</h2>
-  <p class="sub" style="max-width:900px"><b>1. New map.</b> Describe the land, check the settings, list the building sites you want kept flat, pick one of four land options and build it. Atlas shapes the land, paints the ground and plants the forests. It places no buildings: your team does that in the editor.<br><br>
-  <b>2. Assets.</b> Add your mods so Atlas can use their trees and plants. Everything a map uses is copied into the map's own mod under DownBad names, so the map loads on its own.<br><br>
-  <b>3. My maps.</b> Come back here to update a map after changing trees, textures or mods, and to play it. Close the game before updating a map you have open.</p>
+  <h2>How a map gets made</h2>
+  <p class="sub" style="max-width:900px"><b>1. New map.</b> Choose the size and kind of land, pick one of four layouts and build. Atlas shapes the land, paints the ground, plants the forests and, if you let it plan the island, lays out roads and flat building lots.<br>
+  <b>2. Look at it.</b> Press Play and walk around in the game.<br>
+  <b>3. Change it.</b> Reshape the land in the 3D Studio and paint roads, ground and trees in the painter. Press Update to build the changes in. Repeat until the land is right.<br>
+  <b>4. Build on it.</b> Your builders place towns and bases on the flat lots using a DayZ editor.<br>
+  <b>5. Publish.</b> Upload the finished mod to the Steam Workshop with DayZ Tools.</p>
+  <div class="row"><button onclick="tab('Guide')">Read the full guide</button></div>
 </section>
 </div>
 <div id="tabPaint" class="hide">
@@ -104,8 +146,10 @@ dialog::backdrop{background:rgba(0,0,0,.65)}
     <button class="primary" onclick="ptSave(true)">Save and update the map</button>
   </div>
   <div style="display:flex;gap:14px;align-items:stretch">
-    <div style="width:232px;flex:none">
+    <div id="ptSide">
+      <p class="sub" style="font-size:13px;margin:0 0 8px">Pick a brush, then paint on the map. Nothing changes in the game until you press <b>Save and update the map</b>.</p>
       <div id="ptKinds"></div>
+      <div id="ptAbout"></div>
       <div style="margin:14px 0 4px;font-weight:600">Brush size <span id="ptSizeLbl" class="ver"></span></div>
       <input type="range" id="ptSize" min="0" max="100" value="38" oninput="ptSizeChange()">
       <label style="display:block;margin:12px 0 6px"><input type="checkbox" id="ptErase" onchange="ptDraw()">Eraser (or hold Shift)</label>
@@ -113,7 +157,7 @@ dialog::backdrop{background:rgba(0,0,0,.65)}
       <p class="sub" style="font-size:12.5px;margin:0 0 6px 24px">Bright green = tree, olive = bush, white = rock</p>
       <label style="display:block;margin:6px 0"><input type="checkbox" id="ptBuilt" checked onchange="ptDraw()">Show paint already in the map</label>
       <label style="display:block;margin:6px 0"><input type="checkbox" id="ptOther" checked onchange="ptDraw()">Show paint from Architect</label>
-      <p class="sub" style="font-size:13px;margin:14px 0 0">Left mouse paints. Right mouse or the middle button drags the map. The wheel zooms. [ and ] change the brush size.<br><br>Nothing changes in the game until the map is updated.</p>
+      <p class="sub" style="font-size:13px;margin:14px 0 0">Left mouse paints. Right mouse or the middle button drags the map. The wheel zooms. [ and ] change the brush size.</p>
       <p class="sub" id="ptPos" style="font-size:13px;margin:10px 0 0;font-family:Consolas,monospace"></p>
     </div>
     <div id="ptWrap" style="flex:1;min-width:0;position:relative;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0a1620;height:calc(100vh - 190px);min-height:480px">
@@ -126,20 +170,20 @@ dialog::backdrop{background:rgba(0,0,0,.65)}
 <div id="tabLib" class="hide">
 <section>
   <h2>Asset library</h2>
-  <p class="sub">Every building, tree, rock, wall and road piece Atlas can place: the game's own, plus any mod folders you add in Settings.</p>
+  <p class="sub">The list of every tree, bush, rock, road piece and building Atlas knows about: the game's own, plus any mods you add below. Atlas uses it to plant forests, lay roads and show objects in the 3D Studio. Press <b>Scan assets</b> once after installing, and again whenever DayZ gets a big update. It takes under a minute and needs the work drive mounted.</p>
   <div class="row"><button id="scanBtn" onclick="scanAssets()">Scan assets</button><span id="libState" class="ver"></span></div>
   <div class="chips" id="libCounts"></div>
 </section>
 <section>
   <h2>Add one of your mods</h2>
-  <p class="sub">Unpacks the mod's models onto the work drive and adds them to the library. Only use this on mods you own. Files already on the work drive are never overwritten.</p>
+  <p class="sub">Want palm trees, custom rocks or your own buildings on the map? Pick a mod you are subscribed to on Steam (or paste the path of a mod folder or .pbo file) and Atlas unpacks its models onto the work drive and adds them to the library. Files already on the work drive are never overwritten. <b>Only use mods you made or have the author's permission to use.</b> Some mods are protected and cannot be unpacked; Atlas tells you when that happens.</p>
   <div class="row"><select id="modPick" style="max-width:420px"><option value="">Pick an installed mod...</option></select>
     <span class="ver">or</span><input id="modPath" placeholder="paste a folder or .pbo path" style="max-width:420px">
     <button id="unpackBtn" onclick="unpackMod()">Unpack and add</button>
     <button class="ghost" onclick="loadMods()">Refresh list</button></div>
   <pre id="unpackLog" class="hide" style="margin-top:12px;max-height:200px"></pre>
 </section>
-<section>
+<section class="hide">
   <h2>Real places library</h2>
   <p class="sub">Atlas can copy whole locations from finished maps: every building, street, fence and prop of a real town, base or port, rebuilt where your description asks for one. Press the button to learn them from the game's own maps on your work drive, or paste the path of a map mod folder, a packed world file (.wrp), an editor file (.dze or Object Spawner .json), or a folder of editor files. Only use work you have the right to reuse.</p>
   <div class="row"><button id="harvBtn" onclick="harvestMaps()">Learn places from maps</button><input id="harvPath" placeholder="optional: a map mod folder, .pbo, .wrp, .dze or .json path" style="max-width:420px">
@@ -149,7 +193,7 @@ dialog::backdrop{background:rgba(0,0,0,.65)}
 </section>
 <section id="modUse" class="hide">
   <h2>Mods Atlas may use</h2>
-  <p class="sub">Ticked mods supply trees, bushes and plants for your forests. Untick a mod to keep its models off your maps. Anything a map does use is copied into the map's own mod, so players only ever download the map.</p>
+  <p class="sub">Ticked mods supply trees, bushes and plants for your forests. Untick a mod to keep its models off your maps. A map that uses a mod's models needs that mod loaded alongside it, unless you switch on "Copy mod models into the map's own mod" in Settings.</p>
   <div id="modList"></div>
   <div class="row" style="margin-top:10px"><label style="margin:0">How much to use them</label>
     <input id="modShare" type="range" min="0" max="100" step="10" style="max-width:220px" oninput="$('modShareV').textContent=this.value+'%'" onchange="saveMods()"><span id="modShareV" class="ver"></span>
@@ -158,10 +202,77 @@ dialog::backdrop{background:rgba(0,0,0,.65)}
   <p class="sub" style="margin-top:8px">The roles sheet lists every mod model and what Atlas thinks it is. Change the word in the role column to correct it, save, and build again. Landmarks, rocks, walls and props are left for your team to place in the editor.</p>
 </section>
 </div>
+<div id="tabGuide" class="hide">
+<section class="guide">
+  <h2>The Atlas guide</h2>
+  <p class="sub">Everything from a fresh install to a published map, in order. You do not need to have made a DayZ map before.</p>
+
+  <h3>What Atlas does, and what it does not</h3>
+  <p>Atlas makes the <b>land</b> of a DayZ map: the shape of the terrain, the sea, lakes and rivers, the ground textures, the forests and rocks, the roads, and flat ground ready to build on. It packs all of that into a mod you can load in the game.</p>
+  <p>Atlas does <b>not</b> build towns, bases or loot. Those are placed by people, on the flat lots Atlas prepares, using a DayZ editor. This split is deliberate: generated towns never look right, and hand-built ones do.</p>
+
+  <h3>1. One-time setup</h3>
+  <ol><li>Install <b>DayZ</b> and <b>DayZ Tools</b> from Steam. DayZ Tools is free and is listed under Tools in your Steam library.</li>
+  <li>Open DayZ Tools and <b>mount the work drive</b>. This creates a drive called P: that all DayZ modding tools share.</li>
+  <li>In DayZ Tools run <b>Extract Game Data</b> once. It copies the game's models and textures to P: and takes a while.</li>
+  <li>In Atlas open the <b>Assets</b> tab and press <b>Scan assets</b>.</li></ol>
+  <p>The My maps tab shows a checklist of these steps and turns each one green when it is done. The P: drive has to be mounted every time you use Atlas; set DayZ Tools to mount it automatically.</p>
+
+  <h3>2. Add mods you want to use (optional)</h3>
+  <p>The game's own trees are temperate and northern. For palms, jungle plants, desert trees or your own models, subscribe to a mod that has them, then add it on the <b>Assets</b> tab with <b>Unpack and add</b>. Only use mods you made or have permission to use. A map that uses a mod's models needs that mod loaded with it, unless you switch on copying in Settings (see step 9).</p>
+
+  <h3>3. Make a new map</h3>
+  <ol><li>On <b>New map</b>, describe the land in your own words and press <b>Plan it</b>, or skip that and set things by hand.</li>
+  <li>Check the <b>land settings</b>. Build a 5 km map first: it takes minutes instead of half an hour, and you learn what the settings do.</li>
+  <li>Choose who places the <b>roads and building ground</b>. "Atlas plans the island" gives you a road network and a flat lot for every kind of place. "I will list my own sites" gives you exactly the places you name.</li>
+  <li>Press <b>Show me four options</b> and click the island you like.</li>
+  <li>Press <b>Build this map</b> and wait for Done. Close DayZ before building.</li></ol>
+
+  <h3>4. Look at it in the game</h3>
+  <p>Press <b>Play</b>. DayZ starts on your map with a test character. Press <span class="k">C</span> in the game to jump from one building lot to the next. A map picture and a list of every lot with its position are in the output folder.</p>
+
+  <h3>5. Reshape the land in the 3D Studio</h3>
+  <p>On My maps press <b>3D Studio</b>. Fly with <span class="k">W</span> <span class="k">A</span> <span class="k">S</span> <span class="k">D</span>, hold the right mouse button to look.</p>
+  <ul><li><b>Raise, Lower, Smooth, Flatten, Roughen:</b> pick one, then hold the left mouse button on the land.</li>
+  <li><b>Lake, River, Mountain, Airfield:</b> click points on the land, then press <span class="k">Enter</span>. These are available on maps planned by Atlas.</li>
+  <li><b>Objects:</b> search for a model, then click the land to place it.</li>
+  <li>Press <b>Save sculpting</b>. Saving does not change the game yet: go back to Atlas and press <b>Update</b> on the map.</li>
+  <li>When the roads and lots are where you want them, press <b>Lock roads and lots</b> so later changes to the land never move them. Do this before anyone starts building on the map.</li></ul>
+
+  <h3>6. Paint roads, ground and trees</h3>
+  <p>On My maps press <b>Paint</b>. You see the map from above. Pick a brush on the left and paint: highways, cement, sand, dirt, thick trees, tree clumps, clearings, rocks and flat areas. Right mouse drags the map, the wheel zooms. Press <b>Save and update the map</b> to build the paint in.</p>
+
+  <h3>7. Update, look, repeat</h3>
+  <p>Every change you make in the Studio or the painter waits until you press <b>Update</b>. A map card shows an amber line when it has changes waiting. Update rebuilds the map with the same land and builds everything in. It takes as long as the first build, so batch your changes.</p>
+
+  <h3>8. Hand the map to your builders</h3>
+  <ol><li>The finished mod is the folder starting with <b>@Atlas_</b> in the output folder. Give it to your builders, or publish it to the Workshop as unlisted so they can subscribe.</li>
+  <li>They load it in a DayZ editor together with the editor's own mods, and build towns and bases on the flat lots. The <b>Building lots</b> list tells them where each lot is and what it is meant for.</li>
+  <li>Their work is saved as editor files (for example .dze) and loaded by your server's mission, not baked into the map. That keeps the map small and lets builders keep working after release.</li></ol>
+  <p>Once people are building on the map, avoid changing the land under their work. Lock the roads and lots, and sculpt only where nothing is built.</p>
+
+  <h3>9. Publish to the Steam Workshop</h3>
+  <ol><li>Fill in <b>Your name or team</b> in Settings, then Update the map once more so the mod carries it.</li>
+  <li>If your map uses models from other mods, decide how players get them. By default they must subscribe to those mods too. With <b>Copy mod models into the map's own mod</b> switched on in Settings, the models travel inside your map and players load one mod. Only do that with the mod authors' permission.</li>
+  <li>Open DayZ Tools, start <b>Publisher</b>, point it at the @Atlas_ folder, give it a name and a picture (the <b>Picture</b> button makes a Workshop sized one) and upload.</li>
+  <li>Atlas does not sign the mod. Most servers need a signed mod: use DayZ Tools' DSSignFile with your own key, or the Publisher's signing option, before uploading.</li></ol>
+
+  <h3>10. Run it on a server</h3>
+  <p>A server needs the map mod loaded and a mission for that map. The test mission Atlas writes (in the output folder under Missions) is enough to walk around, but it has no loot economy. A full server mission, with loot tables and spawn points for your map, is not made by Atlas yet and has to be set up by hand from a DayZ mission template.</p>
+
+  <h3>If something goes wrong</h3>
+  <ul><li><b>A setup line is red.</b> Follow the instructions beside it on the My maps tab, then press Check again.</li>
+  <li><b>A build stops.</b> The reason is shown in red, and the full log is in the output folder as build_log.txt. The usual causes: the work drive is not mounted, DayZ is running and has the map open, or the disk is full.</li>
+  <li><b>The game crashes loading the map.</b> Update the map once more with DayZ closed. If it still crashes, send build_log.txt to whoever supports your copy of Atlas.</li>
+  <li><b>Trees or rocks are missing.</b> Press Scan assets on the Assets tab, then Update. For tropical or dry forests, add a mod that has those trees.</li>
+  <li><b>Models are grey or invisible in the game.</b> The mod they come from is not loaded. Play loads the mods the map needs; on a server you must load them yourself.</li>
+  <li><b>Atlas will not start.</b> Look at atlas_log.txt in the Atlas data folder (Settings shows where that is).</li></ul>
+</section>
+</div>
 <div id="tabBuild" class="hide">
 <section>
   <h2><b>1</b>Describe the map</h2>
-  <p class="sub">Write as much detail as you like. Numbers are treated as exact: "10 cities, 4 military FOBs and one airfield" gives you exactly that.</p>
+  <p class="sub">Optional, but the quickest way to start. Say what kind of land you want and press <b>Plan it</b>: Atlas fills in the settings below from your words, and you can change any of them afterwards. Or skip this and fill the settings in yourself.</p>
   <textarea id="prompt" placeholder="Example: A rugged northern island, about 10 km across, heavily forested with a mountain spine. 3 towns on the coast, 5 villages inland, 2 military FOBs in the hills, one airfield on the flat north shore and a port in the south. The biggest town, Varnograd, is a fishing town with a cannery."></textarea>
   <div class="row top"><button class="primary" id="planBtn" onclick="plan()">Plan it</button><span id="planState" class="ver"></span></div>
   <div id="planNotes"></div>
@@ -169,7 +280,7 @@ dialog::backdrop{background:rgba(0,0,0,.65)}
 
 <section>
   <h2><b>2</b>Land settings</h2>
-  <p class="sub">Filled in from your description. Change anything.</p>
+  <p class="sub">The shape and feel of the land. Every setting can be changed later by making the map again; the name and size are the two you cannot change on a built map without rebuilding from scratch.</p>
   <div class="row" style="margin-bottom:10px"><label style="margin:0;color:var(--text)"><input type="radio" name="src" id="srcInv" checked onchange="srcChange()"> Invented land</label>
     <label style="margin:0;color:var(--text)"><input type="radio" name="src" id="srcReal" onchange="srcChange()"> A real place</label></div>
   <div id="realBox" class="hide" style="margin-bottom:14px">
@@ -179,74 +290,104 @@ dialog::backdrop{background:rgba(0,0,0,.65)}
     <div id="worldMap" style="height:440px;border-radius:10px;border:1px solid var(--line);margin-top:10px"></div>
   </div>
   <div class="grid5">
-    <div><label>Map name</label><input id="name"></div>
-    <div><label>Size</label><select id="size"><option value="5120">5 x 5 km (fast, good for tests)</option><option value="10240">10 x 10 km (slower build)</option><option value="15360">15 x 15 km (the size of Chernarus; slow, needs a lot of memory)</option></select></div>
-    <div><label>Shape</label><select id="style"><option value="island">Island</option><option value="coastal">Coastline</option><option value="inland">Inland, no sea</option></select></div>
-    <div><label>Land (% of the map)</label><input id="land" type="number" min="10" max="100"></div>
-    <div><label>Highest ground (m)</label><input id="relief" type="number" min="40" max="1500"></div>
-    <div><label>Ruggedness (0 flat to 10 alpine)</label><input id="rugged" type="number" min="0" max="10"></div>
-    <div><label>Forest type</label><select id="biome" onchange="this.dataset.touched=1;stale()"><option value="temperate">Temperate (mixed woodland)</option><option value="northern">Northern (spruce and pine)</option><option value="tropical">Tropical (palms, from your mods)</option><option value="dry">Dry (acacia, olive, from your mods)</option><option value="mods">Only trees from my ticked mods</option></select></div>
+    <div><label>Map name</label><input id="name"><div class="hint">Letters and numbers. One word is safest: it becomes the mod's name.</div></div>
+    <div><label>Size</label><select id="size"><option value="5120">5 x 5 km (builds in a few minutes; best for a first try)</option><option value="10240">10 x 10 km (builds in about 10 to 20 minutes)</option><option value="15360">15 x 15 km (the size of Chernarus; 30 minutes or more, needs 16 GB of memory)</option></select><div class="hint">Start small. You can make the real one once you know the settings you like.</div></div>
+    <div><label>Shape</label><select id="style"><option value="island">Island</option><option value="coastal">Coastline</option><option value="inland">Inland, no sea</option></select><div class="hint">Island: sea all round. Coastline: sea on one side.</div></div>
+    <div><label>Land (% of the map)</label><input id="land" type="number" min="10" max="100"><div class="hint">The rest is sea. 50 to 60 suits an island.</div></div>
+    <div><label>Highest ground (m)</label><input id="relief" type="number" min="40" max="1500"><div class="hint">Height of the tallest peak. Atlas lowers it if the hills would be too steep to walk.</div></div>
+    <div><label>Ruggedness (0 flat to 10 alpine)</label><input id="rugged" type="number" min="0" max="10"><div class="hint">3 to 5 is rolling hills. Higher allows steeper, taller land.</div></div>
+    <div><label>Forest type</label><select id="biome" onchange="this.dataset.touched=1;stale()"><option value="temperate">Temperate (mixed woodland)</option><option value="northern">Northern (spruce and pine)</option><option value="tropical">Tropical (palms, from your mods)</option><option value="dry">Dry (acacia, olive, from your mods)</option><option value="mods">Only trees from my ticked mods</option></select><div class="hint">Tropical and Dry need a mod with those trees added on the Assets tab.</div></div>
     <div><label>Ground textures</label><select id="ground" onchange="stale()"><option value="">Match the forest type</option><option value="chernarus">Chernarus (temperate grass, conifer forest floor)</option><option value="tropical">Tropical (pale sand beaches, jungle floor, bright greens)</option></select></div>
     <div><label>Ground cover</label><select id="floor" onchange="stale()"><option value="">Automatic (jungle floor everywhere on tropical maps)</option><option value="jungle">Jungle floor everywhere, sand roads</option><option value="mixed">Mixed: grass in the open, forest floor under trees</option></select></div>
-    <div><label>Forest cover (% of land)</label><input id="forest" type="number" min="0" max="90"></div>
+    <div><label>Forest cover (% of land)</label><input id="forest" type="number" min="0" max="90"><div class="hint">How much of the land is wooded.</div></div>
   </div>
 </section>
 
 <section>
-  <h2><b>3</b>Building sites</h2>
-  <p class="sub">This list is the contract. Every line gets built, nothing else does. If one cannot fit, the build stops and tells you which.</p>
+  <h2><b>3</b>Roads and building ground</h2>
+  <p class="sub">Atlas does not build towns. It prepares the land for your builders: flat ground where towns, bases and airfields will go, and the roads between them. Choose who decides where those go.</p>
+  <label class="choice sel" id="chPlan"><input type="radio" name="mode" id="modePlan" checked onchange="modeChange()"><b>Atlas plans the island</b> (recommended)
+    <span>Atlas reads the land like a surveyor: towns on low flat ground near the coast, a main road round the island and others across it, farms beside the roads, lookouts on hilltops, hidden camps in the trees. It levels a building lot for each, lays the road network and can add lakes and a river. You get a list of every lot with its position. You can still reshape everything afterwards in the 3D Studio and lock the roads and lots once you like them.</span></label>
+  <label class="choice" id="chOwn"><input type="radio" name="mode" id="modeOwn" onchange="modeChange()"><b>I will list my own sites</b>
+    <span>You name each place you want flat ground for (for example 3 towns, 1 airfield, 2 military bases) and Atlas fits exactly those onto the land and links them with roads. Nothing else is added.</span></label>
+  <div id="planBox">
+    <div class="grid5" style="margin-top:14px">
+      <div><label>Building lots</label><select id="lotScale" onchange="stale()"><option value="0.6">Fewer</option><option value="1" selected>Normal</option><option value="1.5">More</option><option value="2">A lot (heavily modded servers)</option></select><div class="hint">How many flat lots Atlas prepares. A 15 km island gets roughly 170 at Normal.</div></div>
+      <div><label>Rock outcrops</label><select id="rockScale" onchange="stale()"><option value="0.5">Fewer</option><option value="1" selected>Normal</option><option value="1.5">More</option></select><div class="hint">Rocks on steep ground. Needs scanned assets.</div></div>
+      <div><label>Lakes and a river</label><select id="lakesOn" onchange="stale()"><option value="1" selected>Yes, Atlas adds them</option><option value="0">No</option></select><div class="hint">You can also draw your own in the 3D Studio; drawn ones replace these.</div></div>
+      <div><label>Reshape the middle</label><select id="reliefOn" onchange="stale()"><option value="0">No, keep the hills as generated</option><option value="2" selected>Yes: mountain groups, a long river valley, level plains for two airfields</option></select><div class="hint">The coastline stays the same either way.</div></div>
+      <div><label>Mountain height (m)</label><input id="mtnHeight" type="number" min="80" max="900" value="380" onchange="stale()"><div class="hint">Used when "Reshape the middle" is on.</div></div>
+      <div><label>Trees to leave out</label><input id="noTrees" placeholder="e.g. acacia, birch" onchange="stale()"><div class="hint">Optional. Part of a tree model's name, separated by commas.</div></div>
+    </div>
+    <p class="sub" style="margin:14px 0 0">Not happy with where the roads and lots landed after building? Step 4 has a "Different roads and lots" button that re-plans them on the same land.</p>
+  </div>
+  <div id="ownBox" class="hide" style="margin-top:14px">
+    <p class="sub">One line per place. Every line gets flat ground, and nothing else does. If one cannot fit, Atlas stops and tells you which. Use "Pin on map" after step 4 to put a place on an exact spot.</p>
   <div class="chips" id="counts"></div>
   <table><thead><tr><th></th><th style="width:19%">Type</th><th style="width:22%">Name</th><th style="width:8%">Size</th><th style="width:10%">Radius m</th><th style="width:15%">Where (optional)</th><th>Notes for the build team</th><th style="width:12%">Exact spot</th><th></th></tr></thead><tbody id="locs"></tbody></table>
   <div class="row top"><button onclick="addLoc()">+ Add location</button></div>
-</section>
-<section>
-  <h2>Tunnels and pits</h2>
-  <p class="sub">Underground works have to be dug into the land and then roofed over with your own tunnel or bunker pieces. Add a pit (a flat-floored hole) or a tunnel cut (a trench between two points with a ramp at each end), then press a Set button and click the big map preview to place it. Cuts cannot go below sea level, and walls are about 10 m wide because that is how finely the game stores heights.</p>
+  </div>
+  <details class="more"><summary>Optional: tunnels and bunker pits</summary>
+  <p class="sub" style="margin-top:10px">Underground works have to be dug into the land and then roofed over with your own tunnel or bunker pieces. Add a pit (a flat-floored hole) or a tunnel cut (a trench between two points with a ramp at each end), then press a Set button and click the large map preview in step 4 to place it. Cuts cannot go below sea level, and walls are about 10 m wide because that is how finely the game stores heights.</p>
   <table><thead><tr><th style="width:14%">Kind</th><th style="width:20%">Name</th><th style="width:12%">Depth m</th><th style="width:16%">Width or radius m</th><th>Position</th><th></th></tr></thead><tbody id="cuts"></tbody></table>
   <div class="row top"><button class="ghost" onclick="addCut('pit')">+ Add a pit</button><button class="ghost" onclick="addCut('tunnel')">+ Add a tunnel cut</button></div>
+  </details>
 </section>
 
 <section>
   <h2><b>4</b>Pick the land</h2>
-  <p class="sub">Four different takes on the same plan, each with your locations already placed. Click the one you want.</p>
-  <div class="row"><button class="primary" id="optBtn" onclick="options(false)">Show me four options</button><button id="moreBtn" onclick="options(true)" class="hide">Four more</button></div>
+  <p class="sub">Atlas draws four different islands from your settings. Click the one you like best to see it larger; that exact land is what gets built. Changing any setting above clears the choice, so settle the settings first.</p>
+  <div class="row"><button class="primary" id="optBtn" onclick="options(false)">Show me four options</button><button id="moreBtn" onclick="options(true)" class="hide">Four more</button><button id="replanBtn" onclick="replan()" class="hide" title="Same land, a different arrangement of roads and building lots">Different roads and lots</button></div>
   <div class="opts" id="opts"></div>
   <div id="big"><p class="sub" id="bigCap" style="margin-top:8px"></p><img id="bigImg" alt="Selected layout" onclick="mapClick(event)" style="cursor:crosshair"></div>
 </section>
 
 <section>
   <h2><b>5</b>Build</h2>
-  <p class="sub">Writes the map project to the work drive, packs it with DayZ Tools and sets up a test mission.</p>
+  <p class="sub">Atlas writes the map to the work drive, packs it into a mod with DayZ Tools and sets up a test mission. Packing is the slow part: DayZ Tools converts every ground texture, and Atlas cannot speed that up. You can keep using your PC, but leave Atlas and DayZ Tools' work drive alone until it says Done. Close DayZ first.</p>
   <div class="row"><button class="primary" id="buildBtn" onclick="startBuild()" disabled>Build this map</button>
     <button id="playBtn" class="hide" onclick="openThing('launcher')">Play</button>
     <button id="outBtn" class="hide" onclick="openThing('output')">Open output folder</button>
     <button id="locBtn" class="hide" onclick="openThing('locations')">Open location files</button>
     <button id="logBtn" class="hide" onclick="openThing('log')">Open build log</button>
     <span id="buildState" class="ver"></span></div>
-  <div class="row top"><label style="margin:0;color:var(--text)"><input type="checkbox" id="regen" style="width:auto;margin-right:8px">Regenerate draft locations (overwrites location files your team may have edited)</label></div>
+  <input type="checkbox" id="regen" class="hide">
   <div class="bar"><i id="bar"></i></div>
   <pre id="log">Nothing built yet.</pre>
+  <div class="next hide" id="nextBox"><h3>Your map is built. What next?</h3>
+    <ol><li><b>Walk around.</b> Press Play above. DayZ starts on your map with a test character. Press C in the game to jump between the building lots.</li>
+    <li><b>Reshape the land.</b> On the My maps tab open the <b>3D Studio</b> to raise, lower and flatten land and draw lakes, rivers and mountains.</li>
+    <li><b>Paint it.</b> Open <b>Paint</b> to add highways, ground types, trees and flat building areas.</li>
+    <li><b>Build the changes in.</b> Press <b>Update</b> on the map. Repeat steps 1 to 4 until the land is right.</li>
+    <li><b>Hand it to your builders</b> and publish it. The Guide tab explains both.</li></ol>
+    <div class="row top"><button class="primary" onclick="tab('Home')">Go to My maps</button><button onclick="tab('Guide')">Open the guide</button></div></div>
 </section>
 </div>
 </main>
 
-<dialog id="dlg">
+<dialog id="dlg" style="max-width:760px">
   <h2 style="margin-top:0">Settings</h2>
+  <h3>Setup check</h3>
   <ul class="checks" id="checks"></ul>
-  <label>Anthropic API key (for reading detailed prompts). Stored only in settings.json on this PC.</label>
+  <h3>Folders</h3>
+  <p class="sub" style="margin:0 0 8px">Atlas finds these by itself. Only fill them in if a line above is red and you know where the folder is.</p>
+  <label>Work drive</label><input id="wd">
+  <label style="margin-top:10px">DayZ Tools folder (leave blank to auto-detect)</label><input id="tools">
+  <label style="margin-top:10px">DayZ game folder (leave blank to auto-detect)</label><input id="game">
+  <label style="margin-top:10px">Output folder: where finished mods, test missions and logs go. A path with no spaces is safest.</label><input id="outdir">
+  <label style="margin-top:10px">Extra asset folders: mods unpacked on the work drive, one per line. "Unpack and add" on the Assets tab fills this in for you.</label>
+  <textarea id="afolders" style="min-height:70px"></textarea>
+  <p class="sub" style="margin:12px 0 0">Atlas keeps your maps and settings in <span id="dataDir"></span> <button class="ghost" onclick="api('/api/openfolder',{what:'data'}).catch(e=>alert(e.message))">Open folder</button></p>
+  <h3>Your maps</h3>
+  <label>Your name or team (written as the author of the maps you build)</label><input id="author" maxlength="60">
+  <label style="margin-top:12px;display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="bundle" style="width:auto;margin-top:3px"><span>Copy mod models into the map's own mod, so players load one mod only. <b>Only switch this on for mods you made or have the author's permission to repack.</b> When off, the map loads those mods alongside it.</span></label>
+  <h3>Understanding detailed descriptions (optional)</h3>
+  <p class="sub" style="margin:0 0 8px">"Plan it" on the New map tab reads simple wording and counts by itself. With your own Anthropic API key it understands long, detailed descriptions. The key is stored only in settings.json on this PC and sent only to Anthropic. Usage is billed to your Anthropic account.</p>
+  <label>Anthropic API key</label>
   <input id="key" type="password" placeholder="sk-ant-..." autocomplete="off">
   <p class="sub" id="keyHint" style="margin:4px 0 12px"></p>
   <label>Model</label><input id="model">
-  <label style="margin-top:10px">Output folder (no spaces is safest)</label><input id="outdir">
-  <label style="margin-top:10px">Extra asset folders (mods unpacked on the work drive), one per line, e.g. P:\DownbadServer</label>
-  <textarea id="afolders" style="min-height:70px"></textarea>
-  <label style="margin-top:10px">Work drive</label><input id="wd">
-  <label style="margin-top:10px">DayZ Tools folder (leave blank to auto-detect)</label><input id="tools">
-  <label style="margin-top:10px">DayZ game folder (leave blank to auto-detect)</label><input id="game">
-  <label style="margin-top:10px">Your name or team (written as the author of the maps you build)</label><input id="author" maxlength="60">
-  <label style="margin-top:12px;display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="bundle" style="width:auto;margin-top:3px"><span>Copy mod models into the map's own mod, so players load one mod only. <b>Only switch this on for mods you made or have the author's permission to repack.</b> When off, the map loads those mods alongside it.</span></label>
-  <p class="sub" style="margin:12px 0 0">Atlas keeps your maps and settings in <span id="dataDir"></span> <button class="ghost" onclick="api('/api/openfolder',{what:'data'}).catch(e=>alert(e.message))">Open folder</button></p>
-  <div class="row top"><button class="primary" onclick="saveSettings()">Save</button><button onclick="dlg.close()">Close</button></div>
+  <div class="row top"><button class="primary" onclick="saveSettings()">Save</button><button onclick="dlg.close()">Close</button><span id="setSaved" class="ver"></span></div>
 </dialog>
 
 <script>
@@ -274,10 +415,16 @@ async function saveMods(){
   await api('/api/settings',{mods_off:off,mod_share:+$('modShare').value,mod_trees:$('modTrees').checked});
 }
 async function openRoles(){ try{ await api('/api/open',{what:'roles'}); }catch(e){ alert(e.message); } }
-function tab(n){ document.querySelector('main').style.maxWidth=(n==='Paint'?'none':''); ['Home','Build','Lib','Paint'].forEach(k=>{ $('tab'+k).classList.toggle('hide',k!==n); $('t'+k).classList.toggle('on',k===n); }); window.scrollTo(0,0); }
+function tab(n){ document.querySelector('main').style.maxWidth=(n==='Paint'?'none':''); ['Home','Build','Lib','Guide','Paint'].forEach(k=>{ $('tab'+k).classList.toggle('hide',k!==n); $('t'+k).classList.toggle('on',k===n); }); window.scrollTo(0,0); }
 function showUpdate(s){ if(s.update){ const u=$('updBadge'); u.textContent='Version '+s.update.version+' is out: download'; u.href=s.update.url; u.classList.remove('hide'); } }
+function showSteps(s){
+  const st=s.steps||[], bad=st.filter(x=>!x.ok).length; $('setupCard').classList.toggle('hide',!bad);
+  $('setupSteps').innerHTML=st.map((x,i)=>'<li class="'+(x.ok?'ok':'todo')+'"><div class="dot">'+(x.ok?'&#10003;':(i+1))+'</div><div><div class="t">'+esc(x.title)+'</div>'+
+    (x.ok?(x.found?'<div class="found">'+esc(x.found)+'</div>':''):'<div class="how">'+esc(x.how)+'</div>'+(x.key==='library'?'<div class="row" style="margin-top:8px"><button onclick="tab(\'Lib\')">Go to Assets</button></div>':''))+'</div></li>').join('');
+}
+async function recheck(){ $('setupState').textContent='Checking...'; try{ const s=await api('/api/status'); showStatus(s); $('setupState').textContent=(s.steps||[]).some(x=>!x.ok)?'Still some to do.':'All set.'; }catch(e){ $('setupState').textContent=e.message; } }
 function showStatus(s){
-  showMods(s); showPlaces(s.places);
+  showMods(s); showPlaces(s.places); showSteps(s);
   const bad=s.checks.filter(c=>!c.ok).length;
   $('setupBadge').innerHTML=!s.windows?'<span class="badc">Not Windows: packing disabled</span>':bad?'<span class="badc">'+bad+' setup item(s) need attention</span>':'<span class="okc">Setup OK</span>';
   $('checks').innerHTML=s.checks.map(c=>'<li class="'+(c.ok?'okc':'badc')+'">'+(c.ok?'&#10003; ':'&#10007; ')+esc(c.text)+'</li>').join('');
@@ -319,12 +466,20 @@ function read(){
   spec.terrain.land_percent=+$('land').value; spec.terrain.max_height_m=+$('relief').value; spec.terrain.ruggedness=+$('rugged').value; spec.terrain.forest_percent=+$('forest').value;
   if(!$('srcReal').checked) delete spec.terrain.real;
   spec.copy_real=false; spec.land_only=true;
+  if($('modePlan').checked){ spec.wild=true; spec.site_scale=+$('lotScale').value; spec.rock_scale=+$('rockScale').value; spec.lakes=$('lakesOn').value==='1';
+    spec.relief=+$('reliefOn').value; spec.mountain_height=Math.max(80,Math.min(900,+$('mtnHeight').value||380)); spec.plan_seed=planSeed;
+    const nt=$('noTrees').value.split(',').map(x=>x.trim().toLowerCase()).filter(Boolean); if(nt.length) spec.no_trees=nt; else delete spec.no_trees; }
+  else { spec.wild=false; ['site_scale','rock_scale','lakes','relief','mountain_height','plan_seed','no_trees'].forEach(k=>delete spec[k]); }
   if($('biome').dataset.touched) spec.terrain.biome=$('biome').value; else $('biome').value=spec.terrain.biome||'temperate';
   if($('ground').value) spec.terrain.ground=$('ground').value; else delete spec.terrain.ground;
   if($('floor').value) spec.terrain.floor=$('floor').value; else delete spec.terrain.floor;
   spec.prompt=$('prompt').value; return spec;
 }
-let pinning=null, pinCut=null;
+let pinning=null, pinCut=null, planSeed=0;
+function outSpec(){ return spec.wild?Object.assign({},spec,{locations:[]}):spec; }
+function modeChange(){ const plan=$('modePlan').checked; $('chPlan').classList.toggle('sel',plan); $('chOwn').classList.toggle('sel',!plan);
+  $('planBox').classList.toggle('hide',!plan); $('ownBox').classList.toggle('hide',plan); $('replanBtn').classList.add('hide'); stale(); }
+function replan(){ if(selected===null) return; planSeed++; const card=document.querySelector('.opt.sel'), keep=selected; read(); if(card) choose(keep,card); }
 function addCut(kind){ spec.cuts=spec.cuts||[]; spec.cuts.push(kind==='pit'?{kind:'pit',name:'Bunker pit',depth:8,radius:40}:{kind:'tunnel',name:'Tunnel',depth:6,width:12}); drawCuts(); }
 function drawCuts(){
   const tb=$('cuts'); if(!tb) return; tb.innerHTML=''; (spec.cuts||[]).forEach((c,i)=>{
@@ -369,14 +524,15 @@ function drawCounts(){
   $('counts').innerHTML=Object.keys(c).length?Object.keys(types).filter(k=>c[k]).map(k=>'<span class="chip"><b>'+c[k]+'</b> '+esc(types[k].label)+'</span>').join('')+'<span class="chip"><b>'+spec.locations.length+'</b> total</span>':'<span class="ver">No locations yet. Plan from a description above, or add them by hand.</span>';
 }
 function addLoc(){spec.locations.push({type:'village',name:'',size:'M',hint:'',notes:''}); drawLocs(); stale();}
-function stale(){selected=null; $('buildBtn').disabled=true; document.querySelectorAll('.opt').forEach(o=>o.classList.remove('sel')); $('big').style.display='none';}
+function stale(){ if($('replanBtn')) $('replanBtn').classList.add('hide'); selected=null; $('buildBtn').disabled=true; document.querySelectorAll('.opt').forEach(o=>o.classList.remove('sel')); $('big').style.display='none';}
 ['size','style','land','relief','rugged','forest'].forEach(id=>$(id).addEventListener('change',stale));
 async function plan(){
   const p=$('prompt').value.trim(); if(!p){$('planState').textContent='Write a description first.';return;}
   $('planBtn').disabled=true; $('planState').textContent='Reading your description...'; $('planNotes').innerHTML='';
   try{ read(); const r=await api('/api/plan',{prompt:p,spec}); spec=r.spec; fill(); stale(); $('opts').innerHTML='';
     $('planNotes').innerHTML=(spec.summary?'<div class="note info">'+esc(spec.summary)+'</div>':'')+r.notes.map(n=>'<div class="note'+(n.startsWith('Planned')?' info':'')+'">'+esc(n)+'</div>').join('');
-    $('planState').textContent=spec.locations.length+' location(s) planned. Check the list in step 3.';
+    if(spec.locations.length){ $('modeOwn').checked=true; modeChange(); $('planState').textContent='Settings filled in. Your description named '+spec.locations.length+' place(s), so step 3 is set to your own list. Switch it to "Atlas plans the island" if you would rather Atlas decided.'; }
+    else $('planState').textContent='Settings filled in from your description. Check steps 2 and 3.';
   }catch(e){$('planState').textContent=''; $('planNotes').innerHTML='<div class="note bad">'+esc(e.message)+'</div>';}
   $('planBtn').disabled=false;
 }
@@ -385,7 +541,7 @@ async function options(more){
   const seeds=[0,1,2,3].map(()=>nextSeed++);
   const cards=seeds.map(seed=>{const d=document.createElement('div'); d.className='opt'; d.innerHTML='<div class="wait">Shaping the land...</div>'; box.appendChild(d); return d;});
   for(let i=0;i<4;i++){
-    try{ const o=await api('/api/option',{spec,seed:seeds[i],px:560}); const d=cards[i];
+    try{ const o=await api('/api/option',{spec:outSpec(),seed:seeds[i],px:560}); const d=cards[i];
       if(o.error){d.innerHTML='<div class="err">'+esc(o.error)+'</div>'; d.style.cursor='default'; continue;}
       d.innerHTML='<img src="'+o.image+'" alt="Layout option"><div class="cap"><span>Land '+o.land+'% &middot; peak '+o.highest+' m</span><span>'+(o.tight.length?'tight fit: '+o.tight.length:'')+'</span></div>';
       d.onclick=()=>choose(seeds[i],d);
@@ -396,23 +552,34 @@ async function options(more){
 async function choose(seed,card){
   document.querySelectorAll('.opt').forEach(o=>o.classList.remove('sel')); card.classList.add('sel'); selected=seed; spec.seed=seed;
   $('buildBtn').disabled=false; $('big').style.display='block'; $('bigCap').textContent='Selected layout (loading a larger view...)';
-  try{ const o=await api('/api/option',{spec,seed,px:1100}); if(selected===seed&&o.image){$('bigImg').src=o.image; $('bigCap').textContent='Selected layout. This is what will be built.'+(o.tight.length?' Tight fit (spacing reduced) for: '+o.tight.join(', ')+'.':'');} }catch(e){}
+  $('replanBtn').classList.toggle('hide',!$('modePlan').checked);
+  try{ const o=await api('/api/option',{spec:outSpec(),seed,px:1100}); if(selected===seed&&o.image){$('bigImg').src=o.image; $('bigCap').textContent='Selected layout. This is what will be built.'+(spec.wild?' Grey lines are roads; the building lots are marked on the map picture and listed after the build.':'')+(o.tight.length?' Tight fit (spacing reduced) for: '+o.tight.join(', ')+'.':'');} }catch(e){}
 }
 async function startBuild(){
   if(selected===null) return; read(); spec.seed=selected; spec.regenerate_locations=$('regen').checked;
-  try{ await api('/api/build',{spec}); }catch(e){ $('buildState').textContent=e.message; return; }
+  try{ await api('/api/build',{spec:outSpec()}); }catch(e){ $('buildState').textContent=e.message; return; }
+  $('nextBox').classList.add('hide');
   $('buildBtn').disabled=true; ['playBtn','outBtn','logBtn','locBtn'].forEach(b=>$(b).classList.add('hide')); $('log').textContent=''; logCount=0; $('buildState').textContent='Building...';
   clearInterval(poll); poll=setInterval(tick,900);
 }
 let building='';
 async function loadOld(){
   let p=[]; try{ p=(await (await fetch('/api/projects')).json()).projects||[]; }catch(e){}
-  if(!p.length){ $('mapList').innerHTML='<p class="sub">No maps yet. Make your first one with the button below.</p>'; return; }
-  $('mapList').innerHTML='<table><tr><th>Map</th><th>Size</th><th>Last built</th><th></th></tr>'+p.map(m=>'<tr><td><b>'+esc(m.name)+'</b></td><td>'+Math.round((m.size_m||0)/1024)+' km</td><td>'+esc(m.when)+'</td><td style="text-align:right"><button onclick="rebuildOld(\''+esc(m.cls)+'\')">Update</button> <button '+(m.playable?'':'disabled ')+'onclick="playOld(\''+esc(m.cls)+'\')">Play</button> <button onclick="paintOld(\''+esc(m.cls)+'\',\''+esc(m.name)+'\')">Paint</button><button onclick="location.href=\'/studio?cls=\'+encodeURIComponent(\''+esc(m.cls)+'\')">3D Studio</button> <button class="ghost" onclick="pictureOld(\''+esc(m.cls)+'\')">Picture</button> <button class="ghost" onclick="renameOld(\''+esc(m.cls)+'\',\''+esc(m.name)+'\')">Rename</button> <button class="ghost" onclick="removeOld(this,\''+esc(m.cls)+'\',\''+esc(m.name)+'\')">Remove</button></td></tr>').join('')+'</table>';
+  if(!p.length){ $('mapList').innerHTML='<p class="sub">No maps yet. Press the button below to make your first one. A 5 km map is the best first try: it builds in a few minutes.</p>'; return; }
+  const q=c=>"'"+esc(c)+"'";
+  $('mapList').innerHTML=p.map(m=>{ const pend=(m.pending||[]).length;
+    return '<div class="mapcard"><div class="top"><span class="nm">'+esc(m.name)+'</span><span class="tag">'+Math.round((m.size_m||0)/1024)+' x '+Math.round((m.size_m||0)/1024)+' km</span><span class="tag">'+(m.island_plan?'Planned by Atlas':'Your own sites')+'</span><span class="meta">Last built '+esc(m.when)+'</span></div>'+
+    (pend?'<div class="pend"><b>Changes waiting:</b> '+esc(m.pending.join(', '))+'. Press Update to build them into the map.</div>':'')+
+    (!m.playable?'<div class="meta" style="margin-top:8px">Not packed into a mod yet, so it cannot be played. Press Update once setup is complete.</div>':'')+
+    '<div class="acts"><button class="'+(pend?'primary':'')+'" onclick="rebuildOld('+q(m.cls)+')">Update</button><button '+(m.playable?'':'disabled ')+'onclick="playOld('+q(m.cls)+')">Play</button>'+
+    '<button onclick="location.href=\'/studio?cls=\'+encodeURIComponent('+q(m.cls)+')">3D Studio</button><button onclick="paintOld('+q(m.cls)+','+q(m.name)+')">Paint</button><span style="flex:1"></span>'+
+    (m.lots?'<button class="ghost" onclick="openFor(\'lots\','+q(m.cls)+')">Building lots</button>':'')+
+    '<button class="ghost" onclick="pictureOld('+q(m.cls)+')">Picture</button><button class="ghost" onclick="openFor(\'output\','+q(m.cls)+')">Output folder</button>'+
+    '<button class="ghost" onclick="renameOld('+q(m.cls)+','+q(m.name)+')">Rename</button><button class="ghost" onclick="removeOld(this,'+q(m.cls)+','+q(m.name)+')">Remove</button></div></div>'; }).join('');
 }
 async function rebuildOld(cls){
   try{ await api('/api/rebuild',{cls:cls, ground:''}); }catch(e){ $('homeState').textContent=e.message; return; }
-  ['playBtn','outBtn','logBtn','locBtn'].forEach(b=>$(b).classList.add('hide')); $('log').textContent=''; logCount=0; $('buildState').textContent='Building...'; $('homeState').textContent='Updating '+cls+'. This takes a while; you can leave this page open.';
+  ['playBtn','outBtn','logBtn','locBtn'].forEach(b=>$(b).classList.add('hide')); $('log').textContent=''; logCount=0; $('buildState').textContent='Building...'; $('homeState').textContent='Updating '+cls+'. This takes as long as the first build. Leave Atlas open; you can use other programs meanwhile.';
   clearInterval(poll); poll=setInterval(tick,900);
 }
 async function pictureOld(cls){
@@ -431,6 +598,7 @@ async function removeOld(btn,cls,name){
   try{ await api('/api/remove',{cls:cls}); $('homeState').textContent=name+' was removed.'; }catch(e){ $('homeState').textContent=e.message; }
   loadOld();
 }
+async function openFor(what,cls){ try{ await api('/api/open',{what,cls}); }catch(e){ $('homeState').textContent=e.message; } }
 async function playOld(cls){ try{ await api('/api/open',{what:'play',cls:cls}); }catch(e){ $('homeState').textContent=e.message; } }
 async function tick(){
   let j; try{ j=await (await fetch('/api/job?since='+logCount)).json(); }catch(e){ return; }
@@ -439,10 +607,10 @@ async function tick(){
   if(j.lines.length) $('homeLine').textContent=j.lines[j.lines.length-1].slice(0,150);
   for(const l of j.lines){ const m=l.match(/building '([^']+)'/); if(m) building=m[1]; }
   if(j.running) $('homeState').innerHTML='Building <b>'+esc(building||'a map')+'</b>. You can leave this page open.';
-  if(!j.running){ $('homeState').innerHTML=j.error?'<span class="badc">Stopped. Open the New map tab and scroll to the log.</span>':'<span class="okc">Done. Press Play on the map above.</span>'; loadOld(); }
+  if(!j.running){ $('homeState').innerHTML=j.error?'<span class="badc">Stopped: '+esc(j.error)+'</span>':'<span class="okc">Done.</span>'; loadOld(); }
   if(!j.running){ clearInterval(poll); $('buildBtn').disabled=false;
-    if(j.error){ $('buildState').innerHTML='<span class="badc">Stopped. See the log.</span>'; $('logBtn').classList.remove('hide'); }
-    else{ $('buildState').innerHTML='<span class="okc">Done.</span>'; $('outBtn').classList.remove('hide'); $('logBtn').classList.remove('hide'); if(j.result&&j.result.launcher) $('playBtn').classList.remove('hide'); if(j.result&&j.result.objects) $('locBtn').classList.remove('hide'); $('regen').checked=false; } }
+    if(j.error){ $('buildState').innerHTML='<span class="badc">Stopped: '+esc(j.error)+'</span>'; $('logBtn').classList.remove('hide'); }
+    else{ $('buildState').innerHTML='<span class="okc">Done.</span>'; if(j.result&&j.result.class_name) $('nextBox').classList.remove('hide'); $('outBtn').classList.remove('hide'); $('logBtn').classList.remove('hide'); if(j.result&&j.result.launcher) $('playBtn').classList.remove('hide'); if(j.result&&j.result.objects) $('locBtn').classList.remove('hide'); $('regen').checked=false; } }
 }
 function showLib(l){
   if(!l) return;
@@ -494,30 +662,30 @@ async function openSettings(){ showStatus(await api('/api/status')); $('key').va
 async function saveSettings(){
   const body={asset_folders:$('afolders').value,model:$('model').value,output_dir:$('outdir').value,work_drive:$('wd').value,tools_dir:$('tools').value,game_dir:$('game').value,author:$('author').value,bundle_mods:$('bundle').checked};
   if($('key').value.trim()) body.api_key=$('key').value.trim();
-  await api('/api/settings',body); showStatus(await api('/api/status')); $('key').value='';
+  await api('/api/settings',body); showStatus(await api('/api/status')); $('key').value=''; $('setSaved').innerHTML='<span class="okc">Saved.</span>'; setTimeout(()=>$('setSaved').textContent='',2500);
 }
 init();
 $('size').addEventListener('change',()=>{ if(spec&&spec.terrain.real&&wmap) setReal(spec.terrain.real.lat,spec.terrain.real.lon); });
 
 // ---------------------------------------------------------------- map painter
 const PT_KINDS=[
- ['highway','Highway','#ff46c8','A road. Draw it as a line: the land is graded and the asphalt road laid along it.'],
+ ['highway','Highway','#ff46c8','A road. Draw it as one line from end to end: on the next update the land under it is graded smooth, trees are cleared and road pieces are laid along it. Draw long roads in several strokes that touch.'],
  ['cement','Cement','#ebebf0','Bare concrete ground.'],
  ['sand','Sand','#f0d782','Beach sand, also good for sand tracks.'],
  ['dirt','Dirt','#be783c','Bare dirt.'],
  ['rock','Rock ground','#7c88a0','Rock surface (the ground itself, no boulders).'],
- ['jungle','Grass','#5ae66e','Puts the grass floor back.'],
- ['trees','Jungle trees','#149632','Thick jungle.'],
+ ['jungle','Grass','#5ae66e','Puts the plain grass or forest floor back, for example over ground you painted by mistake.'],
+ ['trees','Thick trees','#149632','Dense forest or jungle, using the trees of this map\'s forest type.'],
  ['clumps','Tree clumps','#aaff3c','Open grass with groups of trees.'],
  ['clear','Clear trees','#ff8c28','Removes trees and bushes, keeps the ground.'],
  ['rocks','Rocks','#c9c2b4','Stones and small boulders, set half to four fifths into the ground.'],
  ['bigrocks','Big rocks','#8d877b','Large outcrops, set half to four fifths into the ground.'],
- ['flat','Flat area','#50dcff','Levels the painted area into one pad and clears its trees.']];
+ ['flat','Flat area','#50dcff','Levels everything you paint into one flat pad and clears its trees. Use it where a town, base or airfield will be built.']];
 const PT_COL={}; PT_KINDS.forEach(k=>PT_COL[k[0]]=k[2]);
 let pt={cls:'',size:0,tiles:null,mine:[],others:[],kind:'highway',cx:0,cz:0,ppm:0.05,imgs:new Map(),stroke:0,dirty:false,down:0,last:null,mouse:null,timer:null};
 function ptRadius(){ const v=+$('ptSize').value/100; return Math.round(2*Math.pow(200,v)); }   // 2 m .. 400 m
 function ptSizeChange(){ $('ptSizeLbl').textContent=pt.kind==='highway'?'(roads have a fixed width)':ptRadius()+' m radius'; ptDraw(); }
-function ptPick(k){ pt.kind=k; document.querySelectorAll('.ptk').forEach(b=>b.classList.toggle('on',b.dataset.k===k)); $('ptErase').checked=false; ptSizeChange(); }
+function ptPick(k){ pt.kind=k; const d=PT_KINDS.find(x=>x[0]===k); if(d&&$('ptAbout')) $('ptAbout').innerHTML='<b>'+d[1]+'.</b> '+d[3]; document.querySelectorAll('.ptk').forEach(b=>b.classList.toggle('on',b.dataset.k===k)); $('ptErase').checked=false; ptSizeChange(); }
 async function paintOld(cls,name){
   if(pt.dirty && pt.cls && pt.cls!==cls && !confirm('You have unsaved paint on the other map. Leave it?')) return;
   $('tPaint').classList.remove('hide'); tab('Paint'); $('ptTitle').textContent='Paint: '+name;

@@ -1,6 +1,8 @@
 # DownBad Atlas
 
-A DayZ map builder for Windows. Describe or pick the land, shape it in a 3D view, mark where towns and bases go, and Atlas builds a map mod you can load and walk around on.
+A DayZ map builder for Windows. Choose the land, let Atlas lay out roads and flat building lots (or list your own), reshape it in a 3D view, paint roads, ground and trees from above, and Atlas builds a map mod you can load and walk around on.
+
+Atlas makes the land. Towns and bases are built by people on the lots Atlas prepares, using a DayZ editor. The **Guide** tab inside Atlas walks through everything from first install to publishing.
 
 ## Install
 
@@ -47,7 +49,7 @@ When a newer version is released, a notice with a download link appears in the t
 Atlas is Python (numpy and Pillow) with a browser-based screen.
 
 - Run from source: `Run from source.bat`, or `python -m atlas`. Run this way, Atlas keeps its data in the repository folder.
-- Release a version: set `VERSION` in `atlas/pipeline.py`, commit, then push a tag with the same number (for example `v0.98`). The GitHub workflow builds the program with PyInstaller, starts it to check it answers, builds the installer with Inno Setup, and publishes it as a release.
+- Release a version: set `VERSION` in `atlas/pipeline.py`, commit, then push a tag with the same number (for example `v1.0`). The GitHub workflow builds the program with PyInstaller, starts it to check it answers, builds the installer with Inno Setup, and publishes it as a release.
 
 ## Credits
 

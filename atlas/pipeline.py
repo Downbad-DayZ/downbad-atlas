@@ -11,7 +11,7 @@ import numpy as np
 from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 
-VERSION = "0.98"
+VERSION = "1.0"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
@@ -168,7 +168,8 @@ def make_world(spec, log=print):
         spec["paint"] = list(spec.get("paint") or []) + extra
         _sculpted(h, spec, log)
         layout.causeways(h, spec["size_m"] / h.shape[0], wild["roads"], log)     # no road is left under sculpted water
-        _st.remember_plan(cls_, wild["sites"], wild["roads"])
+        if not spec.get("_preview"):
+            _st.remember_plan(cls_, wild["sites"], wild["roads"])
         return h, locs, []
     rds = roads.build_roads(h, locs, spec["size_m"], log)
     _sculpted(h, spec, log)
@@ -185,6 +186,7 @@ def option(spec, seed, px=640):
     """One candidate layout for the picker."""
     s = clean_spec(spec)
     s["seed"] = int(seed)
+    s["_preview"] = True      # a preview must not change anything saved for a map of the same name
     lines = []
     try:
         h, locs, rds = make_world(s, lines.append)
@@ -214,6 +216,66 @@ def _done(out_dir, cls, project_file):
     return os.path.getmtime(bat) if os.path.isfile(bat) else os.path.getmtime(project_file)
 
 
+def project_info(settings, cls):
+    """Name and plan mode of a built map, from its project file. Empty when it cannot be read."""
+    import json as _json
+    try:
+        with open(os.path.join(settings.get("work_drive") or "P:\\", "DownBadAtlas", os.path.basename(str(cls)), "source", "project.json"), encoding="utf-8") as fh:
+            sp = _json.load(fh).get("spec") or {}
+    except (OSError, ValueError):
+        return {}
+    plan = os.path.join(_dirs.DATA_DIR, "projects", os.path.basename(str(cls)), "plan.json")
+    wild = bool(sp.get("wild"))
+    if os.path.isfile(plan):
+        try:
+            with open(plan, encoding="utf-8") as fh:
+                wild = bool(_json.load(fh).get("wild", wild))
+        except (OSError, ValueError):
+            pass
+    return dict(name=sp.get("name") or cls, island_plan=wild, size_m=sp.get("size_m"))
+
+
+def pending_changes(settings, cls):
+    """What has been changed since the map was last built, in plain words. Empty when the built map is up to date."""
+    from . import ground as _ground, studio as _studio
+    out = []
+    try:
+        n = 0
+        for path in _ground.paint_files(cls):
+            try:
+                with open(path, encoding="utf-8-sig") as f:
+                    n += sum(1 for d in (json.load(f).get("Dabs") or []) if isinstance(d, dict) and not d.get("B"))
+            except (OSError, ValueError, AttributeError):
+                pass
+        if n:
+            out.append("new paint")
+        saved, applied = _studio._files(cls)
+        if os.path.isfile(saved):
+            same = False
+            if os.path.isfile(applied) and os.path.getsize(saved) == os.path.getsize(applied):
+                with open(saved, "rb") as a, open(applied, "rb") as b:
+                    same = a.read() == b.read()
+            if not same:
+                out.append("new sculpting")
+        def _content(path):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    d = json.load(f)
+                d = d.get("items", d) if isinstance(d, dict) else d
+                return json.dumps(d or [], sort_keys=True)
+            except (OSError, ValueError):
+                return "[]"
+        shp = os.path.join(_studio.DIR, cls + "_shapes.json")
+        placed = os.path.join(_dirs.DATA_DIR, "Edits", cls, "studio.json")
+        if _content(shp) != _content(shp[:-5] + "_built.json"):
+            out.append("lakes, rivers, mountains or airfields drawn in the Studio")
+        if _content(placed) != _content(placed[:-5] + "_built.json"):
+            out.append("objects placed in the Studio")
+    except Exception:
+        pass
+    return out
+
+
 def saved_projects(settings):
     """Maps built before, read from the work drive: [{name, cls, size_m, seed, when}], newest first."""
     import json as _json
@@ -227,7 +289,11 @@ def saved_projects(settings):
                     with open(f, encoding="utf-8") as fh:
                         sp = _json.load(fh).get("spec") or {}
                     out_dir = settings.get("output_dir") or os.path.join(_dirs.DATA_DIR, "output")
+                    lots_file = os.path.join(out_dir, cls + "-building-lots.txt")
                     out.append(dict(cls=cls, name=sp.get("name") or cls, size_m=sp.get("size_m"), seed=sp.get("seed"),
+                                    island_plan=project_info(settings, cls).get("island_plan", False),
+                                    pending=pending_changes(settings, cls), lots=os.path.isfile(lots_file),
+                                    biome=(sp.get("terrain") or {}).get("biome") or "",
                                     playable=os.path.isfile(os.path.join(out_dir, f"Play-{cls}.bat")),
                                     t=_done(out_dir, cls, f), when=time.strftime("%d %b %H:%M", time.localtime(_done(out_dir, cls, f)))))
                 except Exception:

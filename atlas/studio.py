@@ -125,6 +125,17 @@ def mark_applied(cls):
         shutil.copyfile(saved, applied)
     elif os.path.isfile(applied):
         os.remove(applied)          # nothing is sculpted any more, so the built land contains none
+    # also remember the shapes and placed objects the built map contains, so Atlas can tell what is still waiting
+    from . import edits as _edits
+    for src in (os.path.join(DIR, painter._cls(cls) + "_shapes.json"), _edits.placed_file(painter._cls(cls))):
+        dst = src[:-5] + "_built.json"
+        try:
+            if os.path.isfile(src):
+                shutil.copyfile(src, dst)
+            elif os.path.isfile(dst):
+                os.remove(dst)
+        except OSError:
+            pass
 
 
 # ---- shapes drawn in the Studio (lakes, rivers, mountains, airfields) and the lock on roads and lots

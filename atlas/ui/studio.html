@@ -1,5 +1,5 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>Atlas Studio</title>
+<html><head><meta charset="utf-8"><title>Atlas 3D Studio</title><link rel="icon" href="/favicon.ico">
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#0b1218;color:#e8eef2;font:14px/1.4 system-ui,Segoe UI,sans-serif}
 canvas{display:block}
@@ -14,11 +14,14 @@ canvas{display:block}
 #bar label{display:block;margin-top:8px;color:#aebccb;font-size:12px}
 #bar input[type=range]{width:100%}
 #read{position:fixed;left:12px;bottom:12px;background:rgba(14,22,30,.88);border:1px solid #2b3a47;border-radius:8px;padding:8px 12px;font-size:13px}
-#help{position:fixed;right:12px;top:12px;width:250px;background:rgba(14,22,30,.82);border:1px solid #2b3a47;border-radius:10px;padding:10px 12px;font-size:12.5px;color:#c9d4de}
+#help{position:fixed;right:12px;top:48px;width:270px;max-height:calc(100vh - 330px);overflow-y:auto;background:rgba(14,22,30,.82);border:1px solid #2b3a47;border-radius:10px;padding:10px 12px;font-size:12.5px;color:#c9d4de}
 #help b{color:#fff}
 #msg{color:#ffd27a;min-height:18px;margin-top:6px;font-size:12.5px}
 #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0b1218;font-size:18px;z-index:5}
 a{color:#8fd0ff}
+#helpBtn{position:fixed;right:12px;top:12px;background:#1c2a36;color:#e8eef2;border:1px solid #33475a;border-radius:6px;padding:6px 12px;cursor:pointer;font-size:13px}
+#bar{max-height:calc(100vh - 80px);overflow-y:auto}
+#planNote{display:none;margin-top:8px;padding:7px 8px;border-radius:6px;background:#10272a;border-left:3px solid #1aa896;font-size:12px;color:#c9d4de}
 </style></head><body>
 <div id="load">Loading the land…</div>
 <div id="bar">
@@ -27,7 +30,8 @@ a{color:#8fd0ff}
     <button data-t="look" class="on">Look only</button><button data-t="raise">Raise</button><button data-t="lower">Lower</button>
     <button data-t="smooth">Smooth</button><button data-t="flatten">Flatten</button><button data-t="rough">Roughen</button><button data-t="erase">Put back</button>
   </div>
-  <div style="margin-top:8px;color:#aebccb;font-size:12px">Shapes: click points on the land, then press Enter</div>
+  <div id="shapesCap" style="margin-top:8px;color:#aebccb;font-size:12px">Shapes: click points on the land, then press Enter</div>
+  <div id="planNote">Lake, River, Mountain and Airfield shapes, and locking roads and lots, work on maps made with "Atlas plans the island". This map uses your own list of sites: shape it with the tools above, and paint roads and flat areas in the painter.</div>
   <div id="shapes"><button data-t="lake">Lake</button><button data-t="river">River</button><button data-t="mountain">Mountain</button><button data-t="airfield">Airfield</button></div>
   <div id="hint" style="font-size:12px;color:#ffd27a;min-height:16px"></div>
   <label>Brush size: <span id="rv"></span> m</label><input id="rad" type="range" min="10" max="800" value="120">
@@ -36,13 +40,15 @@ a{color:#8fd0ff}
   <button id="undo">Undo (Ctrl+Z)</button><button id="water">Water on/off</button>
   <button id="btrees">Trees on/off</button><button id="broads">Roads and lots on/off</button>
   <button id="lock" style="width:100%">Roads and lots: free to change</button>
-  <button id="save" class="big">Save sculpting</button>
-  <button id="clear" style="width:100%;margin-top:6px">Clear all sculpting</button>
+  <button id="save" class="big">Save changes</button>
+  <button id="clear" style="width:100%;margin-top:6px" title="Removes every change made to this map's land in the Studio, back to the land as Atlas first made it">Clear all sculpting</button>
   <div id="stale" style="display:none;margin-top:6px;padding:6px;border-radius:6px;background:#7a2222;font-size:12.5px">The map has been rebuilt since you opened this page. Save your work, then press F5 to see the new land.</div>
   <div id="state">Nothing changed yet.</div>
   <div id="msg"></div>
-  <div style="margin-top:6px;font-size:12px"><a href="/">Back to Atlas</a></div>
+  <div style="margin-top:8px;font-size:12px;color:#aebccb">Saving does not change the game. After saving, go back to Atlas and press <b style="color:#fff">Update</b> on this map.</div>
+  <div style="margin-top:6px;font-size:13px"><a href="/" id="back">&larr; Back to Atlas</a></div>
 </div>
+<button id="helpBtn">Hide help</button>
 <div id="help"><b>Moving</b><br>W A S D fly, Q down, E up, Shift faster<br>Hold the right mouse button and drag to look<br>Mouse wheel moves forward and back<br><br>
 <b>Sculpting</b><br>Pick a tool, then hold the left mouse button on the land. Flatten levels to the height where you first click. Put back returns land to how it was before any sculpting. Water appears wherever land goes below sea level.<br><br>
 <b>Shapes</b><br>Lake and Mountain: click round the outline. River: click along its course (Brush size sets its width). Airfield: click the two ends of the runway. Enter finishes, Esc cancels. Strength sets how tall a mountain is.<br><br>
@@ -63,11 +69,14 @@ a{color:#8fd0ff}
 <script type="module">
 import * as THREE from '/ui/three.module.min.js';
 const $=id=>document.getElementById(id), cls=new URLSearchParams(location.search).get('cls')||'';
-$('title').textContent='Atlas Studio: '+cls;
+$('title').textContent='3D Studio: '+cls;
+$('helpBtn').onclick=()=>{ const h=$('help'), off=h.style.display==='none'; h.style.display=off?'block':'none'; $('helpBtn').textContent=off?'Hide help':'Show help'; try{ localStorage.setItem('atlasStudioHelp',off?'1':'0'); }catch(e){} };
+try{ if(localStorage.getItem('atlasStudioHelp')==='0'){ $('help').style.display='none'; $('helpBtn').textContent='Show help'; } }catch(e){}
+$('back').onclick=e=>{ if(dirty&&!confirm('You have changes that are not saved. Leave the Studio anyway?')) e.preventDefault(); };
 let n,cell,size,H,H0,B,chunks=[],tool='look',dirty=false,stamp0=0;
 const CH=128;
 const say=t=>{$('msg').textContent=t||''};
-function mark(d,when){ dirty=d; $('save').classList.toggle('dirty',d); $('state').classList.toggle('dirty',d); $('save').textContent=d?'Save sculpting (NOT SAVED)':'Save sculpting';
+function mark(d,when){ dirty=d; $('save').classList.toggle('dirty',d); $('state').classList.toggle('dirty',d); $('save').textContent=d?'Save changes (NOT SAVED)':'Save changes';
   $('state').textContent=d?'You have changes that are not saved. Update will not include them.':(when?'Saved at '+when+'. Now click Update on this map in Atlas.':'Nothing changed yet.'); }
 
 const renderer=new THREE.WebGLRenderer({antialias:true}); renderer.setPixelRatio(Math.min(devicePixelRatio,2)); document.body.appendChild(renderer.domElement);
@@ -277,7 +286,9 @@ addEventListener('beforeunload',e=>{ if(dirty){ e.preventDefault(); e.returnValu
   const r=await fetch('/api/studio/heights?cls='+encodeURIComponent(cls)); if(!r.ok){ $('load').textContent=(await r.json()).error||'Could not load this map.'; return; }
   const buf=await r.arrayBuffer(), dv=new DataView(buf); n=dv.getInt32(0,true); cell=dv.getFloat32(4,true); size=dv.getFloat32(8,true); H=new Float32Array(buf.slice(12,12+n*n*4)); const L=new Float32Array(buf.slice(12+n*n*4,12+n*n*8)); B=new Float32Array(n*n); for(let i=0;i<n*n;i++) B[i]=H[i]-(L.length?L[i]:0); H0=H.slice();
   const tex=await new THREE.TextureLoader().loadAsync('/api/studio/picture?cls='+encodeURIComponent(cls)); tex.colorSpace=THREE.SRGBColorSpace; tex.anisotropy=8;
-  try{ const st=await (await fetch('/api/studio/shapes?cls='+encodeURIComponent(cls))).json(); shapes=st.shapes||[]; showLock(st.locked); stamp0=st.stamp||0; }catch(e){}
+  try{ const st=await (await fetch('/api/studio/shapes?cls='+encodeURIComponent(cls))).json(); shapes=st.shapes||[]; showLock(st.locked); stamp0=st.stamp||0;
+    if(st.name){ $('title').textContent='3D Studio: '+st.name; document.title='3D Studio: '+st.name; }
+    if(st.island_plan===false){ ['shapes','shapesCap','lock','broads'].forEach(id=>{ if($(id)) $(id).style.display='none'; }); $('planNote').style.display='block'; } }catch(e){}
   setInterval(async()=>{ try{ const st=await (await fetch('/api/studio/shapes?cls='+encodeURIComponent(cls))).json(); if(stamp0&&st.stamp&&Math.abs(st.stamp-stamp0)>1) $('stale').style.display='block'; }catch(e){} },15000);
   try{ loadObjects(await (await fetch('/api/studio/objects?cls='+encodeURIComponent(cls))).arrayBuffer()); plan=await (await fetch('/api/studio/plan?cls='+encodeURIComponent(cls))).json(); }catch(e){}
   build(tex); drawPlan();

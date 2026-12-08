@@ -1,5 +1,5 @@
 ; Inno Setup script for DownBad Atlas. Built by the GitHub workflow:
-;   ISCC /DAppVersion=0.98 installer\atlas.iss
+;   ISCC /DAppVersion=1.0 installer\atlas.iss
 #ifndef AppVersion
   #define AppVersion "0.0"
 #endif

@@ -58,6 +58,12 @@ jobs:
           if ($page.Content -notmatch "Atlas") { Write-Error "The main screen did not load."; exit 1 }
           $studio = Invoke-WebRequest "http://127.0.0.1:8765/studio" -UseBasicParsing
           if ($studio.StatusCode -ne 200) { Write-Error "The 3D Studio screen did not load."; exit 1 }
+          foreach ($f in "ui/three.module.min.js", "ui/leaflet.js", "ui/leaflet.css", "favicon.ico") {
+            $r = Invoke-WebRequest "http://127.0.0.1:8765/$f" -UseBasicParsing
+            if ($r.StatusCode -ne 200) { Write-Error "Bundled file $f is missing."; exit 1 }
+          }
+          $opt = Invoke-RestMethod "http://127.0.0.1:8765/api/option" -Method Post -ContentType "application/json" -Body (@{ spec = @{ name = "CI Test"; wild = $true; relief = 2; locations = @() }; seed = 3; px = 200 } | ConvertTo-Json -Depth 5) -TimeoutSec 300
+          if ($opt.error -or -not $opt.image) { Write-Error "Making a land option failed: $($opt.error)"; exit 1 }
           Invoke-RestMethod "http://127.0.0.1:8765/api/quit" -Method Post -ContentType "application/json" -Body "{}" | Out-Null
           Write-Host "Built program starts, serves its screens and quits."
 

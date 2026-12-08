@@ -1,5 +1,6 @@
 DownBad Atlas includes or uses the following:
 
+Leaflet (world map for "A real place") - Copyright Volodymyr Agafonkin - BSD 2-Clause License - https://leafletjs.com
 three.js (3D view) - Copyright 2010-2023 Three.js Authors - MIT License - https://threejs.org
 Python - Python Software Foundation License - https://www.python.org
 NumPy - BSD 3-Clause License - https://numpy.org

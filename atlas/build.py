@@ -76,6 +76,39 @@ def check_setup(settings):
     return rows, p
 
 
+def setup_steps(settings, scanned):
+    """The getting-started checklist: each thing Atlas needs, whether it is there, and how to get it."""
+    p = find_paths(settings)
+    wd = p["work_drive"]
+    has_wd = os.path.isdir(wd)
+    has_dz = os.path.isdir(os.path.join(wd, "DZ", "surfaces"))
+    return [
+        dict(key="game", ok=bool(p["game"]), title="DayZ is installed",
+             found=p["game"] or "",
+             how="Install DayZ from Steam. If it is installed somewhere Atlas did not look, open Settings and paste the "
+                 "folder that holds DayZ_x64.exe into \"DayZ game folder\"."),
+        dict(key="tools", ok=bool(p["tools"]), title="DayZ Tools is installed",
+             found=p["tools"] or "",
+             how="DayZ Tools is free. In Steam open Library, change the filter above the game list from Games to Tools, "
+                 "find DayZ Tools and install it. Start it once so it finishes setting itself up."),
+        dict(key="drive", ok=has_wd, title=f"The work drive ({wd}) is mounted",
+             found=wd if has_wd else "",
+             how="Open DayZ Tools. In its menu choose Tools, then Mount the work drive (older versions: Settings, then "
+                 "tick the option to mount P: on start). A new drive P: appears in This PC. It has to be mounted "
+                 "again each time Windows restarts, so tick the option to mount it automatically. If P: is "
+                 "mounted and this line is still red, close Atlas and start it again."),
+        dict(key="data", ok=has_dz, title="Game data is extracted to the work drive",
+             found=os.path.join(wd, "DZ") if has_dz else "",
+             how="In DayZ Tools choose Tools, then Extract Game Data. It copies the game's models and textures to "
+                 "P:\\DZ so maps can be packed. This is a one-time step, needs about 20 GB free and can take "
+                 "half an hour or more. Wait until it says it is finished."),
+        dict(key="library", ok=bool(scanned), title="Atlas has scanned the game's trees, rocks and buildings",
+             found="",
+             how="Open the Assets tab and press Scan assets. It takes under a minute. Without it Atlas can still "
+                 "shape land, but the map will have no trees or rocks."),
+    ]
+
+
 def find_vanilla_navmesh(work_drive, log=lambda t: None):
     """Config path of a stock navmesh file. Used as a stand-in until the map has its own: the game
     crashes when a character spawns on a world whose navmesh file cannot be loaded."""
