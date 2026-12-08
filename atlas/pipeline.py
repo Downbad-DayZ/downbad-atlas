@@ -1,0 +1,576 @@
+"""Ties the steps together: plan -> land options -> full build."""
+import base64
+import io
+import json
+import os
+import sys
+import time
+import traceback
+import math
+import numpy as np
+from . import terrain, locations, roads, surface, export, build, assets
+from . import appdirs as _dirs
+
+VERSION = "0.98"
+
+
+BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
+
+
+def detect_biome(text):
+    """Forest type named in a description, e.g. 'a tropical island'."""
+    import re as _re
+    t = text.lower()
+    if _re.search(r"tropic|jungle|palm|caribbean|pacific island|rainforest", t):
+        return "tropical"
+    if _re.search(r"desert|arid|savann|dry |dusty|mediterranean|steppe", t):
+        return "dry"
+    if _re.search(r"arctic|northern|taiga|boreal|snow|siberia|nordic|pine forest", t):
+        return "northern"
+    return "temperate"
+
+
+def default_spec():
+    return dict(name="New Map", size_m=5120, grid=512, seed=1, summary="", prompt="",
+                terrain=dict(style="island", land_percent=55, max_height_m=320, ruggedness=5, forest_percent=45),
+                locations=[], asset_packs=[], cuts=[])
+
+
+def clean_spec(spec):
+    s = default_spec()
+    s.update({k: v for k, v in spec.items() if k in s and k != "terrain"})
+    s["terrain"].update(spec.get("terrain") or {})
+    want = int(s["size_m"])
+    s["size_m"] = 15360 if want >= 15000 else 10240 if want >= 10240 else 5120
+    # The game only loads a map whose height grid and ground-texture grid are both powers of two. 5 and 10 km fit
+    # that with 10 m cells; 15.36 km needs 7.5 m cells (2048 across), which is how Chernarus itself is built.
+    s["grid"] = 2048 if s["size_m"] == 15360 else s["size_m"] // 10
+    s["seed"] = int(s.get("seed") or 1)
+    s["name"] = (str(s.get("name") or "New Map").strip() or "New Map")[:40]
+    s["regenerate_locations"] = bool(spec.get("regenerate_locations"))
+    for k in ("wild", "site_scale", "rock_scale", "retire", "lakes", "relief", "plan_seed", "no_trees", "mountain_height"):      # the island plan and its dials
+        if k in spec:
+            s[k] = spec[k]
+    s["land_only"] = spec.get("land_only", True) is not False   # Atlas shapes the land; people build the places
+    s["copy_real"] = (spec.get("copy_real", False) is True) and not s["land_only"]
+    if s["terrain"].get("biome") not in BIOMES:
+        s["terrain"]["biome"] = detect_biome(str(spec.get("prompt") or ""))
+    if s["terrain"].get("ground") not in ("chernarus", "tropical"):
+        s["terrain"].pop("ground", None)  # not chosen: follows the forest type
+    if s["terrain"].get("style") not in terrain.STYLES:
+        s["terrain"]["style"] = "island"
+    return s
+
+
+_PLACES = dict(mtime=None, data=[])
+
+
+def real_places():
+    """Locations learned from finished maps (library\real_places.json), cached between calls."""
+    path = os.path.join(_dirs.DATA_DIR, "library", "real_places.json")
+    try:
+        mt = os.path.getmtime(path)
+    except OSError:
+        return []
+    if _PLACES["mtime"] != mt:
+        try:
+            with open(path) as f:
+                _PLACES["data"] = json.load(f).get("places", [])
+        except (OSError, ValueError):
+            _PLACES["data"] = []
+        _PLACES["mtime"] = mt
+    return _PLACES["data"]
+
+
+WANT = {"village": (5, 21), "town": (22, 59), "city": (60, 600)}
+
+
+def assign_places(spec):
+    """Gives each requested location a real place of the same kind and about the same size to copy."""
+    places = real_places()
+    if not places or spec.get("copy_real") is False:
+        return
+    import numpy as np
+    rng = np.random.default_rng(int(spec.get("seed", 1)) + 99)
+    used = set()
+    for l in spec["locations"]:
+        l.pop("place", None); l.pop("radius_m", None)
+        t = str(l.get("type", ""))
+        if t == "airfield":
+            continue
+        pool = [i for i, p in enumerate(places) if p["kind"] == t and i not in used and p["roads"] >= 4]
+        if t in WANT:
+            lo, hi = WANT[t]
+            third = (hi - lo) / 3.0 if t != "city" else 30
+            k = {"S": 0, "M": 1, "L": 2}.get(str(l.get("size", "M")).upper()[:1], 1)
+            band = [i for i in pool if lo + k * third <= places[i]["buildings"] <= (lo + (k + 1) * third if k < 2 else hi)]
+            pool = band or pool
+        if not pool:
+            continue
+        i = pool[int(rng.integers(0, len(pool)))]
+        used.add(i)
+        if "ground" not in places[i]:
+            continue  # learned with an older version: needs "Learn places" pressed again
+        l["place"] = dict(map=places[i]["map"], x=places[i]["x"], z=places[i]["z"], turn=round(float(rng.uniform(0, 360)), 1))
+        if places[i].get("coastal") and not l.get("hint"):
+            l["hint"] = "coast"
+        l["radius_m"] = places[i]["radius"]
+
+
+def _sculpted(h, spec, log):
+    """Land sculpted by hand in the 3D Studio is laid on last, exactly as it was drawn. Nothing Atlas plans (river
+    valleys, lakes, level pads, road grading) is allowed to reshape it afterwards: what you sculpt is what you get."""
+    from . import studio as _studio
+    _studio.apply_to(h, export.class_name(spec.get("name") or ""), log)
+
+
+def make_world(spec, log=print):
+    """Heights with every location placed and levelled, plus roads."""
+    assign_places(spec)
+    h = terrain.generate_heights(spec, log)
+    locs = locations.place_locations(h, spec, log)
+    by_key = {(p["map"], p["x"], p["z"]): p for p in real_places()}
+    for l in locs:
+        pl = l.get("place")
+        place = by_key.get((pl.get("map"), pl.get("x"), pl.get("z"))) if pl else None
+        if place is None or "ground" not in place:
+            l.pop("place", None)
+            continue
+        terrain.stamp_place(h, spec["size_m"], l, place)
+        import math as _m
+        t = _m.radians(float(pl.get("turn", 0.0)))
+        l["exits"] = [[round(l["x"] + ex * _m.cos(t) + ez * _m.sin(t), 1), round(l["z"] - ex * _m.sin(t) + ez * _m.cos(t), 1)] for ex, ez in place.get("exits", [])]
+    terrain.settle_sites(h, spec["size_m"] / h.shape[0], locs, terrain.max_slope_deg(spec.get("terrain", {})), log)
+    terrain.apply_cuts(h, spec["size_m"], spec.get("cuts") or [], log)
+    terrain.apply_paint(h, spec, log)   # areas painted flat and highways drawn by hand in Architect
+    if spec.get("wild"):
+        # the wild island: jungle everywhere, and Atlas sets out the building lots and the road network itself
+        from . import layout
+        from . import studio as _st
+        cls_ = export.class_name(spec.get("name") or "")
+        wild = layout.plan(h, spec, log, sculpt=_st.layer_for(cls_, h.shape[0]), shapes=_st.shapes(cls_), lock=_st.lock(cls_))
+        for tier, grade, hw in (("main", 0.11, None), ("minor", 0.13, None), ("track", 0.18, 3.5 + 1.2 * spec["size_m"] / h.shape[0])):
+            terrain.grade_highways(h, spec["size_m"], [np.asarray(p, dtype=np.float64) for t, p in wild["roads"] if t == tier], lambda m_: None, half_w=hw, max_grade=grade)
+        layout.relevel(h, spec["size_m"] / h.shape[0], wild["sites"])
+        spec["_wild"] = dict(sites=wild["sites"], roads=wild["roads"])
+        spec["_rocks"] = list(spec.get("_rocks") or []) + wild["rocks"]
+        spec["_clear"] = list(spec.get("_clear") or []) + wild["clear"]
+        # bare ground under each road, a little narrower than the road itself so none of it shows at the edges
+        under = dict(main=("cement", 5.3, 3), minor=("cement", 3.9, 3), track=("dirt", 2.4, 2), path=("dirt", 1.6, 1))
+        extra = []
+        for tier, pts in wild["roads"]:
+            kind, r, every = under[tier]
+            dense = []
+            for (x0, z0), (x1, z1) in zip(pts[:-1], pts[1:]):
+                k = max(1, int(math.hypot(x1 - x0, z1 - z0) / (r * 0.55)))
+                dense += [(x0 + (x1 - x0) * i / k, z0 + (z1 - z0) * i / k) for i in range(k)]
+            extra += [(kind, float(a), float(b), r, -1) for a, b in dense + [pts[-1]]]
+        spec["paint"] = list(spec.get("paint") or []) + extra
+        _sculpted(h, spec, log)
+        layout.causeways(h, spec["size_m"] / h.shape[0], wild["roads"], log)     # no road is left under sculpted water
+        _st.remember_plan(cls_, wild["sites"], wild["roads"])
+        return h, locs, []
+    rds = roads.build_roads(h, locs, spec["size_m"], log)
+    _sculpted(h, spec, log)
+    return h, locs, rds
+
+
+def _png64(im):
+    buf = io.BytesIO()
+    im.save(buf, "PNG", compress_level=3)
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def option(spec, seed, px=640):
+    """One candidate layout for the picker."""
+    s = clean_spec(spec)
+    s["seed"] = int(seed)
+    lines = []
+    try:
+        h, locs, rds = make_world(s, lines.append)
+    except (locations.PlacementError, RuntimeError) as e:
+        return dict(seed=seed, error=str(e))
+    im = surface.preview_image(h, s, locs, rds, px)
+    return dict(seed=seed, image=_png64(im), land=round(100 * float((h > 0).mean())),
+                highest=round(float(h.max())), tight=[l["name"] for l in locs if l.get("squeezed")],
+                counts=locations.count_by_type(locs))
+
+
+class Job:
+    def __init__(self):
+        self.lines, self.progress, self.running, self.error, self.result = [], 0.0, False, None, None
+
+    def log(self, text):
+        self.lines.append(f"[{time.strftime('%H:%M:%S')}] {text}")
+
+    def state(self, since=0):
+        return dict(running=self.running, progress=round(self.progress, 3), error=self.error, result=self.result,
+                    lines=self.lines[since:], count=len(self.lines))
+
+
+def _done(out_dir, cls, project_file):
+    """When a map last finished building (its Play file is the last thing written), else when it was started."""
+    bat = os.path.join(out_dir, f"Play-{cls}.bat")
+    return os.path.getmtime(bat) if os.path.isfile(bat) else os.path.getmtime(project_file)
+
+
+def saved_projects(settings):
+    """Maps built before, read from the work drive: [{name, cls, size_m, seed, when}], newest first."""
+    import json as _json
+    base = os.path.join(settings.get("work_drive") or "P:\\", "DownBadAtlas")
+    out = []
+    if os.path.isdir(base):
+        for cls in os.listdir(base):
+            f = os.path.join(base, cls, "source", "project.json")
+            if os.path.isfile(f):
+                try:
+                    with open(f, encoding="utf-8") as fh:
+                        sp = _json.load(fh).get("spec") or {}
+                    out_dir = settings.get("output_dir") or os.path.join(_dirs.DATA_DIR, "output")
+                    out.append(dict(cls=cls, name=sp.get("name") or cls, size_m=sp.get("size_m"), seed=sp.get("seed"),
+                                    playable=os.path.isfile(os.path.join(out_dir, f"Play-{cls}.bat")),
+                                    t=_done(out_dir, cls, f), when=time.strftime("%d %b %H:%M", time.localtime(_done(out_dir, cls, f)))))
+                except Exception:
+                    pass
+    return sorted(out, key=lambda d: -d["t"])
+
+
+def map_image(settings, cls):
+    """Saves pictures of a built map into the output folder: a large one for sharing and a square one sized for
+    the Steam Workshop. Made from the map's own satellite picture, so no rebuild is needed. Returns the paths."""
+    import re
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = None
+    cls = str(cls or "")
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,60}", cls):
+        raise ValueError("That is not a map name Atlas made.")
+    app_dir = _dirs.DATA_DIR
+    out_dir = settings.get("output_dir") or os.path.join(app_dir, "output")
+    src = os.path.join(settings.get("work_drive") or "P:\\", "DownBadAtlas", cls, "source", "satellite.png")
+    if not os.path.isfile(src):
+        raise ValueError("That map has no satellite picture yet. Build or update it first.")
+    im = Image.open(src).convert("RGB")
+    big = im.resize((2048, 2048), Image.LANCZOS)
+    del im
+    a, b = os.path.join(out_dir, f"{cls}-map.png"), os.path.join(out_dir, f"{cls}-workshop.jpg")
+    big.save(a)
+    q = 90
+    while True:   # Steam wants the preview picture under 1 MB
+        big.resize((1024, 1024), Image.LANCZOS).save(b, quality=q)
+        if os.path.getsize(b) < 950_000 or q <= 60:
+            break
+        q -= 6
+    return [a, b]
+
+
+def remove_project(settings, cls):
+    """Deletes one map everywhere Atlas keeps it: the project on the work drive, the packed mod, its Play file,
+    its test mission and its location files. Returns the list of things removed."""
+    import re
+    import shutil
+    cls = str(cls or "")
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,60}", cls):
+        raise ValueError("That is not a map name Atlas made.")
+    app_dir = _dirs.DATA_DIR
+    out_dir = settings.get("output_dir") or os.path.join(app_dir, "output")
+    work = os.path.join(settings.get("work_drive") or "P:\\", "DownBadAtlas")
+    if not os.path.isfile(os.path.join(work, cls, "source", "project.json")):
+        raise ValueError("No map of that name was found.")
+    targets = [os.path.join(work, cls), os.path.join(out_dir, "@Atlas_" + cls), os.path.join(out_dir, f"Play-{cls}.bat"),
+               os.path.join(out_dir, "Missions", "atlas." + cls), os.path.join(app_dir, "projects", cls)]
+    gone = []
+    for t in targets:
+        try:
+            if os.path.isdir(t):
+                shutil.rmtree(t)
+                gone.append(t)
+            elif os.path.isfile(t):
+                os.remove(t)
+                gone.append(t)
+        except OSError as e:
+            raise RuntimeError(f"Could not remove {t} ({e}). Close the game and any folder windows showing it, then try again.")
+    return gone
+
+
+def rename_project(settings, cls, new_name, job):
+    """Gives a map a new name everywhere: builds the same map (same land, same sites) under the new name, carries
+    the team's location files over, and removes the old one once the new one has built without errors."""
+    import shutil
+    app_dir = _dirs.DATA_DIR
+    new_cls = export.class_name(new_name)
+    try:
+        spec = saved_spec(settings, cls)
+        if not new_cls or new_cls == cls:
+            raise ValueError("Type a different name (letters and numbers).")
+        work = os.path.join(settings.get("work_drive") or "P:\\", "DownBadAtlas")
+        if os.path.isdir(os.path.join(work, new_cls)):
+            raise ValueError(f"There is already a map called {new_cls}. Remove it first or pick another name.")
+        old_loc, new_loc = os.path.join(app_dir, "projects", cls), os.path.join(app_dir, "projects", new_cls)
+        if os.path.isdir(old_loc) and not os.path.isdir(new_loc):
+            shutil.copytree(old_loc, new_loc)
+    except Exception as e:
+        job.lines, job.error, job.running = [f"Rename stopped: {e}"], str(e), False
+        return
+    spec["name"] = str(new_name).strip()[:40]
+    run_build(spec, settings, job)
+    job.running = True   # still busy: the old copy is cleared away next
+    try:
+        _finish_rename(settings, cls, new_cls, job)
+    finally:
+        job.running = False
+
+
+def _finish_rename(settings, cls, new_cls, job):
+    if job.error:
+        job.log(f"The old map '{cls}' was kept because the renamed build did not finish.")
+        return
+    try:
+        remove_project(settings, cls)
+        job.log(f"Renamed: '{cls}' is now '{new_cls}'. The old files were removed.")
+    except Exception as e:
+        job.log(f"The renamed map '{new_cls}' is built, but the old one could not be removed ({e}). Use Remove on it.")
+
+
+def saved_spec(settings, cls, ground=None):
+    """The exact settings an earlier map was built with, with every site pinned where it ended up, so building
+    it again gives the same land and the same sites and only picks up what has changed in Atlas since."""
+    import json as _json
+    f = os.path.join(settings.get("work_drive") or "P:\\", "DownBadAtlas", os.path.basename(cls), "source", "project.json")
+    with open(f, encoding="utf-8") as fh:
+        proj = _json.load(fh)
+    sp = proj["spec"]
+    where = {l.get("name"): l for l in proj.get("locations") or []}
+    for l in sp.get("locations") or []:
+        w = where.get(l.get("name"))
+        if w and "x" in w and "z" in w and not l.get("pin"):
+            l["pin"] = [float(w["x"]), float(w["z"])]
+    sp.setdefault("terrain", {})
+    if ground in ("chernarus", "tropical"):
+        sp["terrain"]["ground"] = ground
+    sp["regenerate_locations"] = False   # the team's location files are left alone
+    # a plan file beside the project changes how the map is rebuilt (e.g. the wild-island reset)
+    plan = os.path.join(_dirs.DATA_DIR, "projects", os.path.basename(cls), "plan.json")
+    if os.path.isfile(plan):
+        with open(plan, encoding="utf-8") as fh:
+            for k, v in _json.load(fh).items():
+                if k == "terrain":
+                    sp["terrain"].update(v)
+                else:
+                    sp[k] = v
+    return sp
+
+
+def retire_old_work(cls, token, log):
+    """A fresh start: every paint file and editor file made for the map before now is moved out of the way (kept,
+    not deleted) so the next build starts from the bare land. Done once per reset."""
+    import shutil
+    from . import ground as _ground, edits as _edits
+    app = _dirs.DATA_DIR
+    dest = os.path.join(app, "retired", f"{cls}_{token}")
+    if os.path.isfile(os.path.join(dest, "done.txt")):
+        return
+    os.makedirs(dest, exist_ok=True)
+    moved = 0
+    for f in list(_ground.paint_files(cls)) + list(_edits.files(cls)):
+        try:
+            shutil.move(f, os.path.join(dest, f"{moved:02d}_" + os.path.basename(f)))
+            moved += 1
+        except OSError as e:
+            log(f"Fresh start: could not move {f} ({e}). Close whatever has it open and update again.")
+    with open(os.path.join(dest, "done.txt"), "w") as fh:
+        fh.write("moved %d files\n" % moved)
+    log(f"Fresh start: {moved} old paint and editor file{'s' if moved != 1 else ''} moved to {dest} (kept, not deleted).")
+
+
+def run_build(spec, settings, job):
+    job.running, job.error, job.result, job.progress = True, None, None, 0.02
+    out_dir = settings.get("output_dir") or os.path.join(_dirs.DATA_DIR, "output")
+    os.makedirs(out_dir, exist_ok=True)
+    log_path = os.path.join(out_dir, "build_log.txt")
+    try:
+        s = clean_spec(spec)
+        job.log(f"DownBad Atlas {VERSION}: building '{s['name']}' ({s['size_m'] // 1024 * 1.024:.1f} km square, seed {s['seed']})")
+        want = locations.count_by_type([locations.normalise(l, i) for i, l in enumerate(s["locations"])])
+        from . import ground as _ground
+        if s.get("retire"):
+            retire_old_work(export.class_name(s["name"]), str(s["retire"]), job.log)
+        s["paint"] = _ground.load_paint(export.class_name(s["name"]), job.log)   # ground painted in Architect
+        rows, paths = build.check_setup(settings)
+        on_windows = sys.platform == "win32"
+        if on_windows:
+            bad = [t for ok, t in rows if not ok]
+            if bad:
+                raise RuntimeError("Setup is not complete: " + "; ".join(bad))
+        # A map that is open somewhere cannot be replaced. Find that out now, not after ten minutes of building.
+        addons = os.path.join(out_dir, "@Atlas_" + export.class_name(s["name"]), "Addons")
+        if on_windows and os.path.isdir(addons):
+            for n in sorted(os.listdir(addons)):
+                if n.lower().endswith(".pbo"):
+                    try:
+                        with open(os.path.join(addons, n), "ab"):
+                            pass
+                    except OSError:
+                        raise RuntimeError(f"This map is in use, so it cannot be updated: another program has {n} open. Close DayZ "
+                                           "(and DayZ Publisher if an upload is still running), then click Update again.")
+        h, locs, rds = make_world(s, job.log)
+        key = (settings.get("api_key") or "").strip()
+        if key and locs and not s.get("land_only"):
+            try:
+                from . import planner
+                briefs = planner.design_locations(s, key, settings.get("model") or "claude-sonnet-5-5")
+                hit = 0
+                for l in locs:
+                    b = briefs.get(l["name"])
+                    if b:
+                        l["design"] = b
+                        hit += 1
+                        if b.get("story"):
+                            job.log(f"Design: {l['name']}: {str(b['story'])[:160]}")
+                job.log(f"Claude designed {hit} of {len(locs)} locations.")
+            except Exception as e:
+                job.log(f"Note: Claude could not design the locations ({e}). Built-in variety was used instead.")
+        lib_places = real_places()
+        if s.get("copy_real") and lib_places:
+            copied = sum(1 for l in locs if l.get("_foot") is not None)
+            if not any("ground" in p for p in lib_places):
+                job.log("WARNING: NOTHING WAS COPIED FROM REAL MAPS. The places library was made by an older version of Atlas. "
+                        "Go to the Library tab, press 'Learn places from maps' again, then rebuild. This build used generated locations.")
+            else:
+                job.log(f"Real places: {copied} of {len(locs)} locations are copies of real places; the rest are generated.")
+        got = locations.count_by_type(locs)
+        if got != want:
+            raise RuntimeError(f"Location count mismatch (asked {want}, placed {got}). Nothing was built.")
+        job.log("Location check passed: " + ", ".join(f"{v} x {locations.TYPES[k]['label']}" for k, v in sorted(got.items())) if got else "No locations requested.")
+        job.progress = 0.12
+        work = paths["work_drive"] if on_windows else os.path.join(out_dir, "_workdrive")
+        from . import surface as _surface
+        job.log(f"Ground textures: {_surface.use_ground(s)} set ({', '.join(_surface.LAYERS)})")
+        usable = export.check_layers(work, job.log) if on_windows else None
+        nav = build.find_vanilla_navmesh(work, job.log) if on_windows else None
+        if nav:
+            job.log(f"AI pathing: using stock file {nav} as a stand-in (zombies and animals will not path correctly until this map gets its own)")
+        app_dir = _dirs.DATA_DIR
+        library = assets.load(app_dir)
+        loc_dir = os.path.join(app_dir, "projects", export.class_name(s["name"]), "locations")
+        if library is not None:
+            library["_places"] = real_places() if s.get("copy_real") else []
+        mods = None
+        if library and (int(settings.get("mod_share", 50)) > 0 or s.get("land_only")):
+            from . import roles
+            mods = dict(roles=roles.load(os.path.join(app_dir, "library"), library, job.log),
+                        off=settings.get("mods_off", ["DownbadServer"]), share=int(settings.get("mod_share", 50)) / 100.0,
+                        trees=bool(settings.get("mod_trees")))
+        # Copying other mods' models into the map's own mod is only for mods the user made or may repack.
+        # Off unless switched on in Settings (a copy run from source keeps the old behaviour: on).
+        bundle = bool(settings.get("bundle_mods", not _dirs.FROZEN))
+        proj = export.export_project(h, s, locs, rds, work, job.log,
+                                     lambda f: setattr(job, "progress", 0.12 + 0.5 * f), usable, nav,
+                                     library=library, locations_dir=loc_dir, regenerate=bool(s.get("regenerate_locations")), mods=mods,
+                                     brand=on_windows and bundle and settings.get("brand_assets", True) is not False,
+                                     game=(paths or {}).get("game"))
+        job.progress = 0.62
+        cls = proj["class_name"]
+        spawn = export.spawn_point(locs, h, s["size_m"])
+        lots = (s.get("_wild") or {}).get("sites") or []
+        stops = list(locs) + [dict(x=t["x"], z=t["z"], name=f"{t['id']} {t['label']}") for t in lots]   # C in the test mission tours the lots
+        mission = export.write_mission(out_dir, cls, spawn, stops)
+        if lots:
+            with open(os.path.join(out_dir, cls + "-building-lots.txt"), "w", encoding="utf-8") as fh:
+                fh.write(f"Building lots on {s['name']}: red X marks on the map. Position is X / Z in metres; size is the rough length x width of flat ground.\n\n")
+                for t in lots:
+                    fh.write(f"{t['id']}  {t['label']:<46} {t['x']:>8.0f} / {t['z']:<8.0f} about {2 * t['a']:.0f} x {2 * t['b']:.0f} m   "
+                             + ("yellow X, major place" if t.get("big") else "red X") + f", flat pad at {t.get('height', 0):.0f} m\n")
+            with open(os.path.join(out_dir, cls + "-building-lots.json"), "w", encoding="utf-8") as fh:
+                json.dump(lots, fh, indent=1)
+            job.log(f"Building lots: {len(lots)} marked with a red X on the map and listed in {os.path.join(out_dir, cls + '-building-lots.txt')}")
+        result = dict(class_name=cls, project=proj["root"], mission=mission, output=out_dir, log=log_path,
+                      locations=loc_dir, objects=proj.get("objects", 0))
+        if on_windows:
+            mod_name = "Atlas_" + cls
+            mod, _ = build.pack(proj, paths, out_dir, mod_name, job.log, author=settings.get("author") or "")
+            job.progress = 0.97
+            result["mod"] = mod
+            extra = []
+            for top in proj.get("packs") or []:   # ready-made DownBad models used on this map (dead palms)
+                from . import packs as _packs
+                nfiles = _packs.write(top, os.path.join(mod, "Addons"), proj["class_name"], job.log)
+                job.log(f"Added the DownBad model pack '{top}' ({nfiles} files) to the map's own mod.")
+            if proj.get("addons"):
+                from . import unpack
+                # One mod to load: every mod model placed on the map, with the textures and materials it uses,
+                # is copied into the map's own mod. Nothing else has to be subscribed to or loaded.
+                wanted, found, missing = list(proj["addons"]), {}, []
+                if not bundle:
+                    job.log("Mod models on this map stay in their own mods, so those mods are loaded alongside the map. "
+                            "(Settings has a switch to copy them into the map's own mod, for mods you made or may repack.)")
+                try:
+                    if not bundle:
+                        raise StopIteration
+                    n, lost, carried, lost_tex = unpack.bundle_models(proj.get("models") or [], paths["game"],
+                                                           os.path.join(mod, "Addons"), proj["class_name"], job.log,
+                                                           brand=bool(proj.get("brand")))
+                    size = sum(os.path.getsize(os.path.join(mod, "Addons", f)) for f in os.listdir(os.path.join(mod, "Addons"))
+                               if f.startswith(proj["class_name"] + "_x_")) / 1e6
+                    job.log(f"Copied {n:,} model and texture files ({size:.0f} MB) from your mods into the map's own mod "
+                            f"({', '.join(carried)}). The map now loads on its own.")
+                    if proj.get("brand"):
+                        carried = sorted(set(carried) | {a.lower() for a in proj["addons"]})   # all placed folders are now ours
+                    if lost:
+                        job.log(f"WARNING: {len(lost)} placed models were not found in any installed mod and will be "
+                                f"invisible: {', '.join(lost[:6])}{' ...' if len(lost) > 6 else ''}")
+                    if lost_tex:
+                        folders = sorted({"\\".join(t.split("\\")[:-1]) for t in lost_tex})
+                        job.log(f"WARNING: {len(lost_tex)} textures used by those models are not in any installed mod, so the "
+                                f"models using them will be grey. They belong in: {', '.join(folders[:5])}. "
+                                f"Subscribe to the mod that has that folder, then rebuild.")
+                    wanted = [a for a in wanted if a.lower() not in carried]
+                except StopIteration:
+                    pass
+                except Exception as e:
+                    job.log(f"WARNING: could not copy the mod models into the map ({e}).")
+                    if proj.get("brand"):
+                        job.log("WARNING: the map file already points at the DownBad folder names, so trees and other mod "
+                                "models will be missing in game until a rebuild copies them successfully.")
+                if wanted:
+                    found, missing = unpack.mods_providing(wanted, paths["game"])
+                seen = []
+                for a in wanted:
+                    m = found.get(a)
+                    if m and m["path"] not in seen:
+                        seen.append(m["path"])
+                extra = seen
+                names = sorted({found[a]["name"].split("  (")[0] for a in found})
+                if names:
+                    job.log("This map places models from these mods, so they are loaded with it: " + ", ".join(names))
+                if missing:
+                    job.log("WARNING: no installed mod provides: " + ", ".join(missing) +
+                            ". Objects from them will be invisible in game until that mod is installed and loaded.")
+                result["needs_mods"] = names
+            result["launcher"] = build.write_launcher(out_dir, mod, mission, paths, cls, extra)
+            if proj.get("server_objects"):
+                sp = os.path.join(out_dir, proj["class_name"] + "-server-objects.json")
+                with open(sp, "w", encoding="utf-8") as f:
+                    json.dump(dict(Objects=proj["server_objects"]), f, indent=1)
+                job.log(f"Server spawn file for the {len(proj['server_objects']):,} objects that are not in the map: {sp}")
+            _ground.mark_baked(proj["class_name"], job.log)
+            from . import studio as _studio
+            _studio.mark_applied(proj["class_name"])
+            job.log(f"Done. Mod folder: {mod}")
+            job.log(f"Double-click {result['launcher']} (or press Play here) to walk the map.")
+            job.log("In game: hold E to fly where you look, hold Q to fly fast, press C to jump to the next location.")
+        else:
+            job.log("Project written. Packing was skipped because this is not Windows.")
+        job.result = result
+        job.progress = 1.0
+    except Exception as e:
+        job.error = str(e)
+        job.log("STOPPED: " + str(e))
+        if not isinstance(e, (RuntimeError, locations.PlacementError)):
+            job.log(traceback.format_exc())
+    finally:
+        job.running = False
+        try:
+            with open(log_path, "w", encoding="utf-8") as f:
+                f.write("\n".join(job.lines))
+        except OSError:
+            pass

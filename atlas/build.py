@@ -1,0 +1,273 @@
+"""Runs DayZ Tools on the exported project and assembles a loadable mod. Windows only."""
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+
+STEAM_DEFAULT = r"C:\Program Files (x86)\Steam"
+
+
+def _steam_libraries():
+    roots = []
+    try:
+        import winreg
+        for hive, key in ((winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam"),
+                          (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Valve\Steam")):
+            try:
+                with winreg.OpenKey(hive, key) as k:
+                    for val in ("InstallPath", "SteamPath"):
+                        try:
+                            roots.append(os.path.normpath(winreg.QueryValueEx(k, val)[0]))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+    except ImportError:
+        pass
+    roots.append(STEAM_DEFAULT)
+    libs = []
+    for r in roots:
+        if r and r not in libs and os.path.isdir(r):
+            libs.append(r)
+            vdf = os.path.join(r, "steamapps", "libraryfolders.vdf")
+            if os.path.isfile(vdf):
+                for m in re.finditer(r'"path"\s+"([^"]+)"', open(vdf, encoding="utf-8", errors="ignore").read()):
+                    p = os.path.normpath(m.group(1).replace("\\\\", "\\"))
+                    if p not in libs and os.path.isdir(p):
+                        libs.append(p)
+    return libs
+
+
+def find_paths(settings):
+    """Returns dict(tools, game, work_drive) using saved settings first, then Steam's own records."""
+    out = dict(tools=settings.get("tools_dir", ""), game=settings.get("game_dir", ""),
+               work_drive=settings.get("work_drive", "P:\\"))
+    for lib in _steam_libraries():
+        common = os.path.join(lib, "steamapps", "common")
+        t, g = os.path.join(common, "DayZ Tools"), os.path.join(common, "DayZ")
+        if not out["tools"] and os.path.isfile(os.path.join(t, "Bin", "AddonBuilder", "AddonBuilder.exe")):
+            out["tools"] = t
+        if not out["game"] and os.path.isfile(os.path.join(g, "DayZ_x64.exe")):
+            out["game"] = g
+    return out
+
+
+def check_setup(settings):
+    """List of (ok, text) lines for the app's status panel."""
+    p = find_paths(settings)
+    wd = p["work_drive"]
+    has_wd = os.path.isdir(wd)
+    has_dz = os.path.isdir(os.path.join(wd, "DZ", "surfaces"))
+    rows = [
+        (bool(p["game"]), f"DayZ: {p['game']}" if p["game"] else
+         "DayZ was not found. Install DayZ from Steam, or paste its folder into Settings (DayZ game folder)."),
+        (bool(p["tools"]), f"DayZ Tools: {p['tools']}" if p["tools"] else
+         "DayZ Tools was not found. In Steam, open Library, switch the filter to Tools, and install DayZ Tools (free). "
+         "Or paste its folder into Settings."),
+        (has_wd, f"Work drive {wd}" if has_wd else
+         f"Work drive {wd} is not mounted. Open DayZ Tools and choose Tools > Mount the work drive (P:). "
+         "If it is mounted and Atlas still cannot see it, close Atlas and start it again."),
+        (has_dz, "Game data extracted on the work drive (DZ folder)" if has_dz else
+         "Game data is not on the work drive yet. In DayZ Tools choose Tools > Extract Game Data and let it finish "
+         "(a one-time step that takes a while)."),
+    ]
+    return rows, p
+
+
+def find_vanilla_navmesh(work_drive, log=lambda t: None):
+    """Config path of a stock navmesh file. Used as a stand-in until the map has its own: the game
+    crashes when a character spawns on a world whose navmesh file cannot be loaded."""
+    base = os.path.join(work_drive, "DZ", "worlds")
+    for world in ("chernarusplus", "enoch", "sakhal", "nasdara"):
+        d = os.path.join(base, world, "navmesh")
+        if os.path.isdir(d):
+            files = sorted(f for f in os.listdir(d) if f.lower().endswith(".nm"))
+            if files:
+                return f"DZ\\worlds\\{world}\\navmesh\\{files[0]}".replace("\\\\", "\\")
+    log("WARNING: no stock navmesh found under " + base)
+    return None
+
+
+def list_pbo(path):
+    """Names inside a PBO, for checking what the packer produced."""
+    names = []
+    with open(path, "rb") as f:
+        data = f.read(4 * 1024 * 1024)
+    o = 0
+
+    def cstr():
+        nonlocal o
+        e = data.index(b"\0", o)
+        s = data[o:e].decode("latin-1"); o = e + 1
+        return s
+    try:
+        while o < len(data):
+            name = cstr()
+            packing, orig, res, ts, size = struct.unpack_from("<5I", data, o); o += 20
+            if name == "" and packing == 0x56657273:  # "Vers" header: key/value strings follow
+                while cstr() != "":
+                    cstr()
+                continue
+            if name == "":
+                break
+            names.append(name)
+    except (ValueError, struct.error):
+        pass
+    return names
+
+
+def read_pbo(path):
+    """Returns (properties list, [(name, packing, orig, res, ts, bytes)]) for an uncompressed-or-not PBO."""
+    import hashlib  # noqa: F401  (used by write_pbo; imported here so both live together)
+    data = open(path, "rb").read()
+    o = 0
+
+    def cstr():
+        nonlocal o
+        e = data.index(b"\0", o)
+        s = data[o:e]; o = e + 1
+        return s
+    props, heads = [], []
+    while True:
+        name = cstr()
+        packing, orig, res, ts, size = struct.unpack_from("<5I", data, o); o += 20
+        if name == b"" and packing == 0x56657273 and not heads:
+            while True:
+                k = cstr()
+                if k == b"":
+                    break
+                props.append((k, cstr()))
+            continue
+        if name == b"":
+            break
+        heads.append((name, packing, orig, res, ts, size))
+    entries = []
+    for name, packing, orig, res, ts, size in heads:
+        entries.append((name, packing, orig, res, ts, data[o:o + size])); o += size
+    return props, entries
+
+
+def write_pbo(path, props, entries):
+    import hashlib
+    out = bytearray()
+    out += b"\0" + struct.pack("<5I", 0x56657273, 0, 0, 0, 0)
+    for k, v in props:
+        out += k + b"\0" + v + b"\0"
+    out += b"\0"
+    for name, packing, orig, res, ts, blob in entries:
+        out += name + b"\0" + struct.pack("<5I", packing, orig, res, ts, len(blob))
+    out += b"\0" + struct.pack("<5I", 0, 0, 0, 0, 0)
+    for e in entries:
+        out += e[5]
+    digest = hashlib.sha1(bytes(out)).digest()
+    with open(path, "wb") as f:
+        f.write(out); f.write(b"\0" + digest)
+
+
+def add_layer_materials(pbo_path, layers_dir, log):
+    """Addon Builder leaves the per-tile .rvmat files out of the PBO. Without them the game has no ground
+    material for any cell and crashes when a character touches the terrain, so they are added here,
+    pointing at the converted .paa textures."""
+    props, entries = read_pbo(pbo_path)
+    keep = [e for e in entries if not e[0].lower().endswith(b".rvmat")]
+    added = 0
+    for f in sorted(os.listdir(layers_dir)):
+        if f.lower().endswith(".rvmat"):
+            text = open(os.path.join(layers_dir, f), "r", newline="").read()
+            text = text.replace('_lco.png"', '_lco.paa"').replace('_lca.png"', '_lca.paa"').replace('_nohq.png"', '_nohq.paa"')
+            blob = text.encode("ascii")
+            keep.append((("layers\\" + f).encode("ascii"), 0, 0, 0, 0, blob))
+            added += 1
+    write_pbo(pbo_path, props, keep)
+    log(f"Added {added} ground material files to the data PBO")
+    return added
+
+
+def _run(cmd, log, cwd=None):
+    log("> " + " ".join(f'"{c}"' if " " in c else c for c in cmd))
+    try:
+        flags = 0x08000000 if sys.platform == "win32" else 0   # CREATE_NO_WINDOW: no black window per tool run
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, cwd=cwd,
+                             text=True, errors="replace", creationflags=flags)
+    except OSError as e:
+        log(f"Could not start: {e}")
+        return 1, ""
+    lines = []
+    for line in p.stdout:
+        line = line.rstrip()
+        if line:
+            lines.append(line)
+            log("  " + line)
+    p.wait()
+    return p.returncode, "\n".join(lines)
+
+
+def pack(project, paths, out_dir, mod_name, log, author=""):
+    """Packs world and data with Addon Builder (binarize on). Returns the mod folder."""
+    if sys.platform != "win32":
+        raise RuntimeError("Packing needs Windows with DayZ Tools installed.")
+    ab = os.path.join(paths["tools"], "Bin", "AddonBuilder", "AddonBuilder.exe")
+    if not os.path.isfile(ab):
+        raise RuntimeError(f"Addon Builder was not found at {ab}")
+    mod = os.path.join(out_dir, "@" + mod_name)
+    addons = os.path.join(mod, "Addons")
+    os.makedirs(addons, exist_ok=True)
+    temp = os.path.join(out_dir, "_temp")
+    os.makedirs(temp, exist_ok=True)
+    cls, prefix = project["class_name"], project["prefix"]
+    results = {}
+    for part in ("data", "world"):
+        src = project[part]
+        staging = os.path.join(out_dir, "_packed", part)
+        shutil.rmtree(staging, ignore_errors=True)
+        os.makedirs(staging, exist_ok=True)
+        base = [ab, src, staging, "-clear", f"-prefix={prefix}\\{part}", f"-project={paths['work_drive']}", f"-temp={temp}"]
+        log(f"Packing {part} (this is the slow step; the tool converts every texture)...")
+        code, text = _run(base + ["-binarizeAllTextures"], log)
+        pbos = [f for f in os.listdir(staging) if f.lower().endswith(".pbo")]
+        if not pbos:
+            log("No PBO produced; trying again without the texture switch...")
+            code, text = _run(base, log)
+            pbos = [f for f in os.listdir(staging) if f.lower().endswith(".pbo")]
+        if not pbos:
+            raise RuntimeError(f"Addon Builder did not produce a PBO for '{part}'. The lines above show what it reported.")
+        dest = os.path.join(addons, f"{cls}_{part}.pbo")
+        shutil.copyfile(os.path.join(staging, pbos[0]), dest)
+        if part == "data":
+            add_layer_materials(dest, os.path.join(src, "layers"), log)
+        names = [x.lower() for x in list_pbo(dest)]
+        results[part] = names
+        size = os.path.getsize(dest)
+        log(f"{part}: {size / 1048576:.1f} MB, {len(names)} files")
+        if part == "world":
+            if not any(x.endswith(".wrp") for x in names):
+                raise RuntimeError("The packed world PBO has no .wrp inside. Binarize rejected the world file; see the lines above.")
+            if not any(x.endswith("config.bin") or x.endswith("config.cpp") for x in names):
+                log("WARNING: no config in the world PBO.")
+        else:
+            png = sum(1 for x in names if x.endswith(".png"))
+            paa = sum(1 for x in names if x.endswith(".paa"))
+            log(f"data textures: {paa} converted (.paa), {png} left as .png")
+            rv = sum(1 for x in names if x.endswith(".rvmat"))
+            if rv == 0:
+                raise RuntimeError("The data PBO has no ground material (.rvmat) files; the map would crash on load.")
+            if paa == 0:
+                log("WARNING: no textures were converted. The ground will likely show as white or black in game.")
+    with open(os.path.join(mod, "mod.cpp"), "w", newline="") as f:
+        who = re.sub(r'["\\\r\n;]', "", str(author or "")).strip()[:60] or "Unknown"
+        f.write(f'name = "{mod_name}";\r\nauthor = "{who}";\r\noverview = "Map built with DownBad Atlas.";\r\n')
+    return mod, results
+
+
+def write_launcher(out_dir, mod_dir, mission_dir, paths, cls, extra_mods=()):
+    """extra_mods: folders of the mods whose models are placed on the map; the game must load them too."""
+    bat = os.path.join(out_dir, f"Play-{cls}.bat")
+    exe = os.path.join(paths["game"], "DayZ_x64.exe")
+    mods = ";".join([mod_dir] + [m for m in extra_mods if m])
+    with open(bat, "w", newline="") as f:
+        f.write("@echo off\r\n"
+                f'cd /d "{paths["game"]}"\r\n'
+                f'start "" "{exe}" "-mod={mods}" "-mission={mission_dir}" "-profiles={os.path.join(out_dir, "profile")}" -nosplash -noPause -noBenchmark -doLogs -scriptDebug=true\r\n')
+    return bat

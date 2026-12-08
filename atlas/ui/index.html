@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DownBad Atlas</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#0b0f11;--panel:#141a1d;--panel2:#1b2327;--line:#263136;--line2:#33424a;--text:#e9eef0;--dim:#93a4ab;--teal:#2fd6c1;--teal2:#1aa896;--warn:#ffc857;--bad:#ff7a7a;--ok:#5fe08a}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:15.5px/1.55 "Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+header{display:flex;align-items:center;gap:18px;padding:0 32px;height:60px;border-bottom:1px solid var(--line);background:rgba(11,15,17,.92);backdrop-filter:blur(8px);position:sticky;top:0;z-index:1000}
+header h1{font-size:19px;margin:0;font-weight:700;letter-spacing:.2px}header h1 span{color:var(--teal)}
+header .ver{color:var(--dim);font-size:13px}header .sp{flex:1}
+.tabs{display:flex;gap:4px;margin-left:18px;height:100%}
+.tabs button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--dim);padding:0 14px;height:100%;font-weight:600}
+.tabs button:hover{color:var(--text);border-color:var(--line2)}.tabs button.on{color:var(--text);border-bottom-color:var(--teal)}
+main{max-width:1120px;margin:0 auto;padding:28px 32px 96px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:26px 28px;margin-bottom:18px}
+section h2{margin:0 0 6px;font-size:18px;font-weight:650;display:flex;align-items:center;gap:12px}
+section h2 b{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:rgba(47,214,193,.14);color:var(--teal);font-size:14px;flex:none}
+.sub{color:var(--dim);margin:0 0 18px;font-size:14.5px;max-width:860px}
+textarea,input,select{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:10px 12px;font:inherit;width:100%;transition:border-color .15s,box-shadow .15s}
+textarea{min-height:150px;resize:vertical;line-height:1.5}
+input[type=checkbox],input[type=radio]{width:16px;height:16px;margin:0 8px 0 0;padding:0;vertical-align:-2px;accent-color:var(--teal)}
+input[type=range]{padding:0;accent-color:var(--teal);border:0;background:none}
+textarea:focus,input:focus,select:focus{outline:0;border-color:var(--teal2);box-shadow:0 0 0 3px rgba(47,214,193,.16)}
+input:disabled,select:disabled{opacity:.45}
+::placeholder{color:#62737a}
+button{font:inherit;font-weight:600;border-radius:9px;border:1px solid var(--line2);background:var(--panel2);color:var(--text);padding:9px 16px;cursor:pointer;transition:background .15s,border-color .15s,transform .05s;white-space:nowrap}
+button:hover{border-color:var(--teal2);background:#212c31}button:active{transform:translateY(1px)}
+button.primary{background:var(--teal);color:#04201d;border-color:var(--teal)}button.primary:hover{background:#5be7d6;border-color:#5be7d6}
+button:disabled{opacity:.4;cursor:default}button:disabled:hover{border-color:var(--line2);background:var(--panel2)}
+button.ghost{background:transparent;color:var(--dim)}button.ghost:hover{color:var(--text);background:var(--panel2)}
+button.x{padding:5px 10px;color:var(--bad);border-color:transparent;background:none}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.row.top{margin-top:16px}
+.row label{display:inline-flex;align-items:center;margin:0;color:var(--text);font-size:14.5px}
+.grid5{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px}
+label{display:block;font-size:13px;color:var(--dim);margin-bottom:5px;font-weight:500}
+table{width:100%;border-collapse:collapse}th{text-align:left;font-size:12.5px;color:var(--dim);font-weight:600;padding:6px;text-transform:uppercase;letter-spacing:.5px}
+td{padding:4px 6px;vertical-align:top}td.n{width:34px;color:var(--dim);padding-top:13px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 4px}.chip{background:var(--panel2);border:1px solid var(--line);border-radius:20px;padding:3px 12px;font-size:13.5px;color:var(--dim)}
+.chip b{color:var(--text);font-weight:650;margin-right:2px}
+.note{border-left:3px solid var(--warn);background:#272211;padding:10px 14px;border-radius:8px;margin:10px 0;font-size:14.5px}
+.note.info{border-color:var(--teal2);background:#10272a}.note.bad{border-color:var(--bad);background:#2b1515}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin-top:16px}
+.opt{border:2px solid var(--line);border-radius:12px;overflow:hidden;cursor:pointer;background:#090c0d;position:relative;transition:border-color .15s,transform .15s}
+.opt:hover{border-color:var(--line2);transform:translateY(-2px)}
+.opt img{display:block;width:100%;aspect-ratio:1}.opt.sel{border-color:var(--teal);box-shadow:0 0 0 4px rgba(47,214,193,.18)}
+.opt .cap{padding:9px 12px;font-size:13.5px;color:var(--dim);display:flex;justify-content:space-between}
+.opt .wait{aspect-ratio:1;display:flex;align-items:center;justify-content:center;color:var(--dim)}
+.opt .err{padding:16px;color:var(--bad);font-size:14.5px}
+#big{margin-top:18px;display:none}#big img{width:100%;max-width:820px;border-radius:12px;border:1px solid var(--line);display:block}
+.bar{height:8px;background:var(--panel2);border-radius:8px;overflow:hidden;margin:16px 0}.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--teal2),var(--teal));transition:width .4s}
+pre{background:#070a0b;border:1px solid var(--line);border-radius:10px;padding:14px 16px;max-height:340px;overflow:auto;font:13px/1.6 Consolas,"Cascadia Mono",monospace;white-space:pre-wrap;margin:0;color:#c5d2d6}
+.checks{list-style:none;padding:0;margin:0 0 14px}.checks li{padding:3px 0}.okc{color:var(--ok)}.badc{color:var(--bad)}
+.ver{color:var(--dim);font-size:13.5px}
+#modList label{display:flex!important;align-items:flex-start;gap:2px;padding:9px 12px;margin:0 0 6px!important;background:var(--panel2);border:1px solid var(--line);border-radius:9px;font-size:14.5px}
+#modList label input{margin-top:3px}#modList label .ver{margin-left:6px}
+#worldMap{box-shadow:0 0 0 1px var(--line)}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line2);border-radius:14px;padding:28px;width:min(640px,92vw);box-shadow:0 20px 60px rgba(0,0,0,.5)}
+dialog::backdrop{background:rgba(0,0,0,.65)}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:var(--line2);border-radius:6px}::-webkit-scrollbar-track{background:transparent}
+.hide{display:none!important}
+.ptk.on{border-color:var(--teal);background:rgba(47,214,193,.12);color:var(--text)}
+</style>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body>
+<header>
+  <h1>DownBad <span>Atlas</span></h1><span class="ver" id="ver"></span>
+  <nav class="tabs"><button id="tHome" class="on" onclick="tab('Home')">My maps</button><button id="tBuild" onclick="tab('Build')">New map</button><button id="tLib" onclick="tab('Lib')">Assets</button><button id="tPaint" class="hide" onclick="tab('Paint')">Paint</button></nav><span class="sp"></span>
+  <span id="setupBadge" class="ver"></span>
+  <a id="updBadge" class="ver hide" target="_blank" rel="noopener" style="color:var(--ok);text-decoration:underline"></a>
+  <button class="ghost" onclick="openSettings()">Settings</button>
+  <button class="ghost hide" id="quitBtn" onclick="quitAtlas()" title="Close Atlas completely">Quit</button>
+</header>
+<main>
+<div id="tabHome">
+<section>
+  <h2>Your maps</h2>
+  <p class="sub">Every map you have built. <b>Update</b> builds it again with the same land and the same sites, and picks up whatever has changed since: new trees, ground textures, added mods. <b>Paint</b> opens the map picture so you can paint roads, ground, trees, rocks and flat areas onto it. <b>Play</b> opens it in the game. <b>Picture</b> saves an image of the map (and a Steam-sized one) to the output folder. <b>Rename</b> builds the same map again under a new name and then removes the old one. <b>Remove</b> deletes a map for good, including its project and location files; click it twice to confirm.</p>
+  <div id="mapList"><p class="sub">Looking for maps...</p></div>
+  <div class="row top"><button class="primary" onclick="tab('Build')">+ Make a new map</button><span id="homeState" class="ver"></span></div>
+  <div class="bar"><i id="homeBar"></i></div>
+  <p class="sub" id="homeLine" style="margin:0;font-family:Consolas,monospace;font-size:13px;min-height:18px"></p>
+</section>
+<section>
+  <h2>How Atlas works</h2>
+  <p class="sub" style="max-width:900px"><b>1. New map.</b> Describe the land, check the settings, list the building sites you want kept flat, pick one of four land options and build it. Atlas shapes the land, paints the ground and plants the forests. It places no buildings: your team does that in the editor.<br><br>
+  <b>2. Assets.</b> Add your mods so Atlas can use their trees and plants. Everything a map uses is copied into the map's own mod under DownBad names, so the map loads on its own.<br><br>
+  <b>3. My maps.</b> Come back here to update a map after changing trees, textures or mods, and to play it. Close the game before updating a map you have open.</p>
+</section>
+</div>
+<div id="tabPaint" class="hide">
+<section style="padding:18px 20px">
+  <div class="row" style="margin:0 0 10px;align-items:center;gap:14px;flex-wrap:wrap">
+    <h2 style="margin:0" id="ptTitle">Paint</h2>
+    <span class="ver" id="ptState"></span><span style="flex:1"></span>
+    <button class="ghost" onclick="ptUndo()">Undo stroke</button>
+    <button onclick="ptSave()">Save</button>
+    <button class="primary" onclick="ptSave(true)">Save and update the map</button>
+  </div>
+  <div style="display:flex;gap:14px;align-items:stretch">
+    <div style="width:232px;flex:none">
+      <div id="ptKinds"></div>
+      <div style="margin:14px 0 4px;font-weight:600">Brush size <span id="ptSizeLbl" class="ver"></span></div>
+      <input type="range" id="ptSize" min="0" max="100" value="38" oninput="ptSizeChange()">
+      <label style="display:block;margin:12px 0 6px"><input type="checkbox" id="ptErase" onchange="ptDraw()">Eraser (or hold Shift)</label>
+      <label style="display:block;margin:6px 0"><input type="checkbox" id="ptCover" checked onchange="ptDraw()">Show trees, bushes and rocks <span id="ptCoverNote" class="ver"></span></label>
+      <p class="sub" style="font-size:12.5px;margin:0 0 6px 24px">Bright green = tree, olive = bush, white = rock</p>
+      <label style="display:block;margin:6px 0"><input type="checkbox" id="ptBuilt" checked onchange="ptDraw()">Show paint already in the map</label>
+      <label style="display:block;margin:6px 0"><input type="checkbox" id="ptOther" checked onchange="ptDraw()">Show paint from Architect</label>
+      <p class="sub" style="font-size:13px;margin:14px 0 0">Left mouse paints. Right mouse or the middle button drags the map. The wheel zooms. [ and ] change the brush size.<br><br>Nothing changes in the game until the map is updated.</p>
+      <p class="sub" id="ptPos" style="font-size:13px;margin:10px 0 0;font-family:Consolas,monospace"></p>
+    </div>
+    <div id="ptWrap" style="flex:1;min-width:0;position:relative;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0a1620;height:calc(100vh - 190px);min-height:480px">
+      <canvas id="ptCanvas" style="position:absolute;inset:0;width:100%;height:100%;cursor:crosshair"></canvas>
+      <div id="ptMsg" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:16px;pointer-events:none"></div>
+    </div>
+  </div>
+</section>
+</div>
+<div id="tabLib" class="hide">
+<section>
+  <h2>Asset library</h2>
+  <p class="sub">Every building, tree, rock, wall and road piece Atlas can place: the game's own, plus any mod folders you add in Settings.</p>
+  <div class="row"><button id="scanBtn" onclick="scanAssets()">Scan assets</button><span id="libState" class="ver"></span></div>
+  <div class="chips" id="libCounts"></div>
+</section>
+<section>
+  <h2>Add one of your mods</h2>
+  <p class="sub">Unpacks the mod's models onto the work drive and adds them to the library. Only use this on mods you own. Files already on the work drive are never overwritten.</p>
+  <div class="row"><select id="modPick" style="max-width:420px"><option value="">Pick an installed mod...</option></select>
+    <span class="ver">or</span><input id="modPath" placeholder="paste a folder or .pbo path" style="max-width:420px">
+    <button id="unpackBtn" onclick="unpackMod()">Unpack and add</button>
+    <button class="ghost" onclick="loadMods()">Refresh list</button></div>
+  <pre id="unpackLog" class="hide" style="margin-top:12px;max-height:200px"></pre>
+</section>
+<section>
+  <h2>Real places library</h2>
+  <p class="sub">Atlas can copy whole locations from finished maps: every building, street, fence and prop of a real town, base or port, rebuilt where your description asks for one. Press the button to learn them from the game's own maps on your work drive, or paste the path of a map mod folder, a packed world file (.wrp), an editor file (.dze or Object Spawner .json), or a folder of editor files. Only use work you have the right to reuse.</p>
+  <div class="row"><button id="harvBtn" onclick="harvestMaps()">Learn places from maps</button><input id="harvPath" placeholder="optional: a map mod folder, .pbo, .wrp, .dze or .json path" style="max-width:420px">
+    <label style="margin:0;color:var(--text)"><input type="checkbox" id="copyReal" checked onchange="stale()"> Use them when building</label><span id="harvState" class="ver"></span></div>
+  <div class="chips" id="placeCounts"></div>
+  <pre id="harvLog" class="hide" style="margin-top:12px;max-height:200px"></pre>
+</section>
+<section id="modUse" class="hide">
+  <h2>Mods Atlas may use</h2>
+  <p class="sub">Ticked mods supply trees, bushes and plants for your forests. Untick a mod to keep its models off your maps. Anything a map does use is copied into the map's own mod, so players only ever download the map.</p>
+  <div id="modList"></div>
+  <div class="row" style="margin-top:10px"><label style="margin:0">How much to use them</label>
+    <input id="modShare" type="range" min="0" max="100" step="10" style="max-width:220px" oninput="$('modShareV').textContent=this.value+'%'" onchange="saveMods()"><span id="modShareV" class="ver"></span>
+    <label style="margin:0"><input id="modTrees" type="checkbox" onchange="saveMods()"> Mix mod trees into forests</label>
+    <button class="ghost" onclick="openRoles()">Open the roles sheet</button></div>
+  <p class="sub" style="margin-top:8px">The roles sheet lists every mod model and what Atlas thinks it is. Change the word in the role column to correct it, save, and build again. Landmarks, rocks, walls and props are left for your team to place in the editor.</p>
+</section>
+</div>
+<div id="tabBuild" class="hide">
+<section>
+  <h2><b>1</b>Describe the map</h2>
+  <p class="sub">Write as much detail as you like. Numbers are treated as exact: "10 cities, 4 military FOBs and one airfield" gives you exactly that.</p>
+  <textarea id="prompt" placeholder="Example: A rugged northern island, about 10 km across, heavily forested with a mountain spine. 3 towns on the coast, 5 villages inland, 2 military FOBs in the hills, one airfield on the flat north shore and a port in the south. The biggest town, Varnograd, is a fishing town with a cannery."></textarea>
+  <div class="row top"><button class="primary" id="planBtn" onclick="plan()">Plan it</button><span id="planState" class="ver"></span></div>
+  <div id="planNotes"></div>
+</section>
+
+<section>
+  <h2><b>2</b>Land settings</h2>
+  <p class="sub">Filled in from your description. Change anything.</p>
+  <div class="row" style="margin-bottom:10px"><label style="margin:0;color:var(--text)"><input type="radio" name="src" id="srcInv" checked onchange="srcChange()"> Invented land</label>
+    <label style="margin:0;color:var(--text)"><input type="radio" name="src" id="srcReal" onchange="srcChange()"> A real place</label></div>
+  <div id="realBox" class="hide" style="margin-bottom:14px">
+    <p class="sub">Click the map to choose the middle of your map. The square shows exactly what will be recreated: the real hills, valleys and coast, with ground colours and forests taken from a satellite photo. Your towns and other locations are still placed from your description.</p>
+    <div class="row"><input id="placeQ" placeholder="Search for a place, e.g. Isle of Skye" style="max-width:380px" onkeydown="if(event.key==='Enter')findPlace()">
+      <button class="ghost" onclick="findPlace()">Search</button><button class="ghost" onclick="toggleLayer()">Streets / Photo</button><span id="realState" class="ver"></span></div>
+    <div id="worldMap" style="height:440px;border-radius:10px;border:1px solid var(--line);margin-top:10px"></div>
+  </div>
+  <div class="grid5">
+    <div><label>Map name</label><input id="name"></div>
+    <div><label>Size</label><select id="size"><option value="5120">5 x 5 km (fast, good for tests)</option><option value="10240">10 x 10 km (slower build)</option><option value="15360">15 x 15 km (the size of Chernarus; slow, needs a lot of memory)</option></select></div>
+    <div><label>Shape</label><select id="style"><option value="island">Island</option><option value="coastal">Coastline</option><option value="inland">Inland, no sea</option></select></div>
+    <div><label>Land (% of the map)</label><input id="land" type="number" min="10" max="100"></div>
+    <div><label>Highest ground (m)</label><input id="relief" type="number" min="40" max="1500"></div>
+    <div><label>Ruggedness (0 flat to 10 alpine)</label><input id="rugged" type="number" min="0" max="10"></div>
+    <div><label>Forest type</label><select id="biome" onchange="this.dataset.touched=1;stale()"><option value="temperate">Temperate (mixed woodland)</option><option value="northern">Northern (spruce and pine)</option><option value="tropical">Tropical (palms, from your mods)</option><option value="dry">Dry (acacia, olive, from your mods)</option><option value="mods">Only trees from my ticked mods</option></select></div>
+    <div><label>Ground textures</label><select id="ground" onchange="stale()"><option value="">Match the forest type</option><option value="chernarus">Chernarus (temperate grass, conifer forest floor)</option><option value="tropical">Tropical (pale sand beaches, jungle floor, bright greens)</option></select></div>
+    <div><label>Ground cover</label><select id="floor" onchange="stale()"><option value="">Automatic (jungle floor everywhere on tropical maps)</option><option value="jungle">Jungle floor everywhere, sand roads</option><option value="mixed">Mixed: grass in the open, forest floor under trees</option></select></div>
+    <div><label>Forest cover (% of land)</label><input id="forest" type="number" min="0" max="90"></div>
+  </div>
+</section>
+
+<section>
+  <h2><b>3</b>Building sites</h2>
+  <p class="sub">This list is the contract. Every line gets built, nothing else does. If one cannot fit, the build stops and tells you which.</p>
+  <div class="chips" id="counts"></div>
+  <table><thead><tr><th></th><th style="width:19%">Type</th><th style="width:22%">Name</th><th style="width:8%">Size</th><th style="width:10%">Radius m</th><th style="width:15%">Where (optional)</th><th>Notes for the build team</th><th style="width:12%">Exact spot</th><th></th></tr></thead><tbody id="locs"></tbody></table>
+  <div class="row top"><button onclick="addLoc()">+ Add location</button></div>
+</section>
+<section>
+  <h2>Tunnels and pits</h2>
+  <p class="sub">Underground works have to be dug into the land and then roofed over with your own tunnel or bunker pieces. Add a pit (a flat-floored hole) or a tunnel cut (a trench between two points with a ramp at each end), then press a Set button and click the big map preview to place it. Cuts cannot go below sea level, and walls are about 10 m wide because that is how finely the game stores heights.</p>
+  <table><thead><tr><th style="width:14%">Kind</th><th style="width:20%">Name</th><th style="width:12%">Depth m</th><th style="width:16%">Width or radius m</th><th>Position</th><th></th></tr></thead><tbody id="cuts"></tbody></table>
+  <div class="row top"><button class="ghost" onclick="addCut('pit')">+ Add a pit</button><button class="ghost" onclick="addCut('tunnel')">+ Add a tunnel cut</button></div>
+</section>
+
+<section>
+  <h2><b>4</b>Pick the land</h2>
+  <p class="sub">Four different takes on the same plan, each with your locations already placed. Click the one you want.</p>
+  <div class="row"><button class="primary" id="optBtn" onclick="options(false)">Show me four options</button><button id="moreBtn" onclick="options(true)" class="hide">Four more</button></div>
+  <div class="opts" id="opts"></div>
+  <div id="big"><p class="sub" id="bigCap" style="margin-top:8px"></p><img id="bigImg" alt="Selected layout" onclick="mapClick(event)" style="cursor:crosshair"></div>
+</section>
+
+<section>
+  <h2><b>5</b>Build</h2>
+  <p class="sub">Writes the map project to the work drive, packs it with DayZ Tools and sets up a test mission.</p>
+  <div class="row"><button class="primary" id="buildBtn" onclick="startBuild()" disabled>Build this map</button>
+    <button id="playBtn" class="hide" onclick="openThing('launcher')">Play</button>
+    <button id="outBtn" class="hide" onclick="openThing('output')">Open output folder</button>
+    <button id="locBtn" class="hide" onclick="openThing('locations')">Open location files</button>
+    <button id="logBtn" class="hide" onclick="openThing('log')">Open build log</button>
+    <span id="buildState" class="ver"></span></div>
+  <div class="row top"><label style="margin:0;color:var(--text)"><input type="checkbox" id="regen" style="width:auto;margin-right:8px">Regenerate draft locations (overwrites location files your team may have edited)</label></div>
+  <div class="bar"><i id="bar"></i></div>
+  <pre id="log">Nothing built yet.</pre>
+</section>
+</div>
+</main>
+
+<dialog id="dlg">
+  <h2 style="margin-top:0">Settings</h2>
+  <ul class="checks" id="checks"></ul>
+  <label>Anthropic API key (for reading detailed prompts). Stored only in settings.json on this PC.</label>
+  <input id="key" type="password" placeholder="sk-ant-..." autocomplete="off">
+  <p class="sub" id="keyHint" style="margin:4px 0 12px"></p>
+  <label>Model</label><input id="model">
+  <label style="margin-top:10px">Output folder (no spaces is safest)</label><input id="outdir">
+  <label style="margin-top:10px">Extra asset folders (mods unpacked on the work drive), one per line, e.g. P:\DownbadServer</label>
+  <textarea id="afolders" style="min-height:70px"></textarea>
+  <label style="margin-top:10px">Work drive</label><input id="wd">
+  <label style="margin-top:10px">DayZ Tools folder (leave blank to auto-detect)</label><input id="tools">
+  <label style="margin-top:10px">DayZ game folder (leave blank to auto-detect)</label><input id="game">
+  <label style="margin-top:10px">Your name or team (written as the author of the maps you build)</label><input id="author" maxlength="60">
+  <label style="margin-top:12px;display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="bundle" style="width:auto;margin-top:3px"><span>Copy mod models into the map's own mod, so players load one mod only. <b>Only switch this on for mods you made or have the author's permission to repack.</b> When off, the map loads those mods alongside it.</span></label>
+  <p class="sub" style="margin:12px 0 0">Atlas keeps your maps and settings in <span id="dataDir"></span> <button class="ghost" onclick="api('/api/openfolder',{what:'data'}).catch(e=>alert(e.message))">Open folder</button></p>
+  <div class="row top"><button class="primary" onclick="saveSettings()">Save</button><button onclick="dlg.close()">Close</button></div>
+</dialog>
+
+<script>
+const $=id=>document.getElementById(id);
+let spec=null, types={}, nextSeed=1, selected=null, logCount=0, poll=null;
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function api(path,body){
+  const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+  const j=await r.json(); if(!r.ok||j.error&&!j.seed) throw new Error(j.error||('Request failed: '+r.status)); return j;
+}
+async function init(){
+  const s=await api('/api/status'); types=s.types; spec=s.default_spec; $('ver').textContent='v'+s.version; loadOld(); setTimeout(async()=>{ try{ showUpdate(await api('/api/status')); }catch(e){} },12000);
+  try{ const j=await (await fetch('/api/job?since=0')).json(); if(j.running){ logCount=0; clearInterval(poll); poll=setInterval(tick,900); } }catch(e){}
+  nextSeed=Math.floor(Math.random()*90000)+100; showStatus(s); fill(); loadMods();
+}
+function showMods(s){
+  const l=s.mod_assets||[]; $('modUse').classList.toggle('hide',!l.length); if(!l.length) return;
+  $('modShare').value=s.settings.mod_share; $('modShareV').textContent=s.settings.mod_share+'%'; $('modTrees').checked=!!s.settings.mod_trees;
+  $('modList').innerHTML=l.map(m=>{ const r=m.by_role, parts=Object.keys(r).filter(k=>!['skip','prop','landmark','rock','wall'].includes(k)).sort((a,b)=>r[b]-r[a]).map(k=>r[k]+' '+k);
+    const rest=['landmark','rock','wall'].filter(k=>r[k]).map(k=>r[k]+' '+k);
+    return '<label style="display:block;margin:6px 0;color:var(--text)"><input type="checkbox" class="modOn" value="'+esc(m.name)+'" '+(m.on?'checked':'')+(m.auto?'':' disabled')+' onchange="saveMods()"> <b>'+esc(m.name)+'</b> <span class="ver">'+(m.auto?m.auto+' placed automatically ('+esc(parts.join(', '))+')':'nothing Atlas places by itself')+(m.town_style?' &middot; <span class="okc">town style</span>':'')+(rest.length?' &middot; for the editor: '+esc(rest.join(', ')):'')+'</span></label>'; }).join('');
+}
+async function saveMods(){
+  const off=[...document.querySelectorAll('.modOn')].filter(c=>!c.checked&&!c.disabled).map(c=>c.value);
+  await api('/api/settings',{mods_off:off,mod_share:+$('modShare').value,mod_trees:$('modTrees').checked});
+}
+async function openRoles(){ try{ await api('/api/open',{what:'roles'}); }catch(e){ alert(e.message); } }
+function tab(n){ document.querySelector('main').style.maxWidth=(n==='Paint'?'none':''); ['Home','Build','Lib','Paint'].forEach(k=>{ $('tab'+k).classList.toggle('hide',k!==n); $('t'+k).classList.toggle('on',k===n); }); window.scrollTo(0,0); }
+function showUpdate(s){ if(s.update){ const u=$('updBadge'); u.textContent='Version '+s.update.version+' is out: download'; u.href=s.update.url; u.classList.remove('hide'); } }
+function showStatus(s){
+  showMods(s); showPlaces(s.places);
+  const bad=s.checks.filter(c=>!c.ok).length;
+  $('setupBadge').innerHTML=!s.windows?'<span class="badc">Not Windows: packing disabled</span>':bad?'<span class="badc">'+bad+' setup item(s) need attention</span>':'<span class="okc">Setup OK</span>';
+  $('checks').innerHTML=s.checks.map(c=>'<li class="'+(c.ok?'okc':'badc')+'">'+(c.ok?'&#10003; ':'&#10007; ')+esc(c.text)+'</li>').join('');
+  const st=s.settings; $('keyHint').textContent=st.has_key?'A key is saved ('+st.key_hint+'). Leave blank to keep it.':'No key saved. Without one, the built-in reader handles counts and simple wording.';
+  $('afolders').value=st.asset_folders||''; showLib(s.library);
+  $('author').value=st.author||''; $('bundle').checked=!!st.bundle_mods; $('dataDir').textContent=s.data_dir||'';
+  $('quitBtn').classList.toggle('hide',!s.installed);
+  showUpdate(s);
+  $('model').value=st.model; $('outdir').value=st.output_dir; $('wd').value=st.work_drive; $('tools').value=st.tools_dir; $('game').value=st.game_dir;
+}
+function fill(){
+  $('name').value=spec.name; $('size').value=spec.size_m; $('style').value=spec.terrain.style; $('land').value=spec.terrain.land_percent;
+  $('relief').value=spec.terrain.max_height_m; $('rugged').value=spec.terrain.ruggedness; $('forest').value=spec.terrain.forest_percent; drawLocs();
+}
+let wmap=null, wbox=null, wlayers=null, wphoto=false;
+function boxFor(lat,lon){ const half=(+$('size').value)/2, dLat=half/111320, dLon=half/(111320*Math.cos(lat*Math.PI/180)); return [[lat-dLat,lon-dLon],[lat+dLat,lon+dLon]]; }
+function setReal(lat,lon){ spec.terrain.real={lat:+lat.toFixed(5),lon:+lon.toFixed(5)}; if(wbox) wbox.remove(); wbox=L.rectangle(boxFor(lat,lon),{color:'#2dd4bf',weight:2,fillOpacity:.08}).addTo(wmap);
+  $('realState').textContent='Chosen: '+lat.toFixed(4)+', '+lon.toFixed(4); stale(); }
+function srcChange(){
+  const real=$('srcReal').checked; $('realBox').classList.toggle('hide',!real);
+  ['style','land','relief','rugged'].forEach(id=>$(id).disabled=real);
+  if(!real){ delete spec.terrain.real; stale(); return; }
+  if(typeof L==='undefined'){ $('realState').innerHTML='<span class="badc">The world map needs an internet connection.</span>'; return; }
+  if(!wmap){ wmap=L.map('worldMap').setView([47.5,-1.5],4);
+    wlayers={streets:L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:17,attribution:'&copy; OpenStreetMap contributors'}),
+             photo:L.tileLayer('https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg',{maxZoom:14,attribution:'Sentinel-2 cloudless by EOX'})};
+    wlayers.streets.addTo(wmap); wmap.on('click',e=>setReal(e.latlng.lat,e.latlng.lng)); }
+  setTimeout(()=>wmap.invalidateSize(),50);
+  if(spec.terrain.real) setReal(spec.terrain.real.lat,spec.terrain.real.lon);
+}
+function toggleLayer(){ if(!wmap) return; wphoto=!wphoto; wmap.removeLayer(wphoto?wlayers.streets:wlayers.photo); (wphoto?wlayers.photo:wlayers.streets).addTo(wmap); }
+async function findPlace(){
+  const q=$('placeQ').value.trim(); if(!q||!wmap) return;
+  try{ const r=await (await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q))).json();
+    if(r.length){ wmap.setView([+r[0].lat,+r[0].lon],12); } else $('realState').textContent='Nothing found for that search.'; }catch(e){ $('realState').textContent='Search failed.'; }
+}
+function read(){
+  spec.name=$('name').value.trim()||'New Map'; spec.size_m=+$('size').value; spec.terrain.style=$('style').value;
+  spec.terrain.land_percent=+$('land').value; spec.terrain.max_height_m=+$('relief').value; spec.terrain.ruggedness=+$('rugged').value; spec.terrain.forest_percent=+$('forest').value;
+  if(!$('srcReal').checked) delete spec.terrain.real;
+  spec.copy_real=false; spec.land_only=true;
+  if($('biome').dataset.touched) spec.terrain.biome=$('biome').value; else $('biome').value=spec.terrain.biome||'temperate';
+  if($('ground').value) spec.terrain.ground=$('ground').value; else delete spec.terrain.ground;
+  if($('floor').value) spec.terrain.floor=$('floor').value; else delete spec.terrain.floor;
+  spec.prompt=$('prompt').value; return spec;
+}
+let pinning=null, pinCut=null;
+function addCut(kind){ spec.cuts=spec.cuts||[]; spec.cuts.push(kind==='pit'?{kind:'pit',name:'Bunker pit',depth:8,radius:40}:{kind:'tunnel',name:'Tunnel',depth:6,width:12}); drawCuts(); }
+function drawCuts(){
+  const tb=$('cuts'); if(!tb) return; tb.innerHTML=''; (spec.cuts||[]).forEach((c,i)=>{
+    const pit=c.kind==='pit', tr=document.createElement('tr'), pos=k=>c[k]?c[k][0]+', '+c[k][1]:'not set';
+    const btn=(k,t)=>'<button class="ghost" data-p="'+k+'">'+(pinCut&&pinCut.i===i&&pinCut.k===k?'Click the map...':t+' ('+pos(k)+')')+'</button>';
+    tr.innerHTML='<td style="padding-top:12px">'+(pit?'Pit':'Tunnel cut')+'</td><td><input data-k="name" value="'+esc(c.name||'')+'"></td><td><input data-k="depth" type="number" min="1.5" max="60" value="'+c.depth+'"></td>'+
+      '<td><input data-k="'+(pit?'radius':'width')+'" type="number" min="10" max="400" value="'+(pit?c.radius:c.width)+'"></td><td><div class="row">'+(pit?btn('a','Set centre'):btn('a','Set start')+btn('b','Set end'))+'</div></td><td><button class="x" title="Remove">&#10005;</button></td>';
+    tr.querySelectorAll('[data-k]').forEach(el=>el.onchange=()=>{ c[el.dataset.k]=el.type==='number'?+el.value:el.value; stale(); });
+    tr.querySelectorAll('[data-p]').forEach(el=>el.onclick=()=>{ pinCut={i,k:el.dataset.p}; pinning=null; drawCuts(); $('big').scrollIntoView({behavior:'smooth'}); });
+    tr.querySelector('button.x').onclick=()=>{ spec.cuts.splice(i,1); pinCut=null; drawCuts(); stale(); };
+    tb.appendChild(tr); });
+}
+function mapClick(e){
+  const im=$('bigImg'), r=im.getBoundingClientRect();
+  const u=(e.clientX-r.left)/r.width, v=(e.clientY-r.top)/r.height, pt=[Math.round(u*spec.size_m), Math.round((1-v)*spec.size_m)];
+  if(pinCut&&spec.cuts&&spec.cuts[pinCut.i]){ const keep=selected, card=document.querySelector('.opt.sel'); spec.cuts[pinCut.i][pinCut.k]=pt; pinCut=null; drawCuts(); stale(); if(keep!==null&&card) choose(keep,card); return; }
+  if(pinning===null||!spec.locations[pinning]) return;
+  const keep=selected, card=document.querySelector('.opt.sel');
+  spec.locations[pinning].pin=pt;
+  pinning=null; drawLocs(); stale();
+  if(keep!==null&&card) choose(keep,card);
+}
+function drawLocs(){
+  drawCuts();
+  const tb=$('locs'); tb.innerHTML='';
+  spec.locations.forEach((l,i)=>{
+    const tr=document.createElement('tr');
+    tr.innerHTML='<td class="n">'+(i+1)+'</td><td><select data-k="type">'+Object.keys(types).map(k=>'<option value="'+k+'"'+(k===l.type?' selected':'')+'>'+esc(types[k].label)+'</option>').join('')+'</select></td>'+
+      '<td><input data-k="name" value="'+esc(l.name)+'"></td><td><select data-k="size">'+['S','M','L'].map(s=>'<option'+(s===l.size?' selected':'')+'>'+s+'</option>').join('')+'</select></td>'+
+      '<td><input data-k="radius_m" type="number" min="30" max="900" placeholder="auto" value="'+(l.radius_m||'')+'"></td>'+
+      '<td><input data-k="hint" value="'+esc(l.hint)+'" placeholder="north, coast, hill..."></td><td><input data-k="notes" value="'+esc(l.notes)+'"></td>'+
+      '<td><button class="ghost pin">'+(pinning===i?'Click the map...':(l.pin?'Pinned &#10003; (clear)':'Pin on map'))+'</button></td><td><button class="x" title="Remove">&#10005;</button></td>';
+    tr.querySelectorAll('[data-k]').forEach(el=>el.onchange=()=>{ if(el.dataset.k==='radius_m'){ if(+el.value>=30) l.radius_m=+el.value; else delete l.radius_m; } else l[el.dataset.k]=el.value; drawCounts(); stale();});
+    tr.querySelector('button.pin').onclick=()=>{ if(l.pin){ delete l.pin; pinning=null; stale(); } else { pinning=(pinning===i?null:i); if(pinning!==null) $('big').scrollIntoView({behavior:'smooth'}); } drawLocs(); };
+    tr.querySelector('button.x').onclick=()=>{spec.locations.splice(i,1); pinning=null; drawLocs(); stale();};
+    tb.appendChild(tr);
+  });
+  drawCounts();
+}
+function drawCounts(){
+  const c={}; spec.locations.forEach(l=>c[l.type]=(c[l.type]||0)+1);
+  $('counts').innerHTML=Object.keys(c).length?Object.keys(types).filter(k=>c[k]).map(k=>'<span class="chip"><b>'+c[k]+'</b> '+esc(types[k].label)+'</span>').join('')+'<span class="chip"><b>'+spec.locations.length+'</b> total</span>':'<span class="ver">No locations yet. Plan from a description above, or add them by hand.</span>';
+}
+function addLoc(){spec.locations.push({type:'village',name:'',size:'M',hint:'',notes:''}); drawLocs(); stale();}
+function stale(){selected=null; $('buildBtn').disabled=true; document.querySelectorAll('.opt').forEach(o=>o.classList.remove('sel')); $('big').style.display='none';}
+['size','style','land','relief','rugged','forest'].forEach(id=>$(id).addEventListener('change',stale));
+async function plan(){
+  const p=$('prompt').value.trim(); if(!p){$('planState').textContent='Write a description first.';return;}
+  $('planBtn').disabled=true; $('planState').textContent='Reading your description...'; $('planNotes').innerHTML='';
+  try{ read(); const r=await api('/api/plan',{prompt:p,spec}); spec=r.spec; fill(); stale(); $('opts').innerHTML='';
+    $('planNotes').innerHTML=(spec.summary?'<div class="note info">'+esc(spec.summary)+'</div>':'')+r.notes.map(n=>'<div class="note'+(n.startsWith('Planned')?' info':'')+'">'+esc(n)+'</div>').join('');
+    $('planState').textContent=spec.locations.length+' location(s) planned. Check the list in step 3.';
+  }catch(e){$('planState').textContent=''; $('planNotes').innerHTML='<div class="note bad">'+esc(e.message)+'</div>';}
+  $('planBtn').disabled=false;
+}
+async function options(more){
+  read(); const box=$('opts'); if(!more) box.innerHTML=''; $('optBtn').disabled=$('moreBtn').disabled=true;
+  const seeds=[0,1,2,3].map(()=>nextSeed++);
+  const cards=seeds.map(seed=>{const d=document.createElement('div'); d.className='opt'; d.innerHTML='<div class="wait">Shaping the land...</div>'; box.appendChild(d); return d;});
+  for(let i=0;i<4;i++){
+    try{ const o=await api('/api/option',{spec,seed:seeds[i],px:560}); const d=cards[i];
+      if(o.error){d.innerHTML='<div class="err">'+esc(o.error)+'</div>'; d.style.cursor='default'; continue;}
+      d.innerHTML='<img src="'+o.image+'" alt="Layout option"><div class="cap"><span>Land '+o.land+'% &middot; peak '+o.highest+' m</span><span>'+(o.tight.length?'tight fit: '+o.tight.length:'')+'</span></div>';
+      d.onclick=()=>choose(seeds[i],d);
+    }catch(e){cards[i].innerHTML='<div class="err">'+esc(e.message)+'</div>';}
+  }
+  $('optBtn').disabled=$('moreBtn').disabled=false; $('moreBtn').classList.remove('hide'); $('optBtn').textContent='Start over with four new options';
+}
+async function choose(seed,card){
+  document.querySelectorAll('.opt').forEach(o=>o.classList.remove('sel')); card.classList.add('sel'); selected=seed; spec.seed=seed;
+  $('buildBtn').disabled=false; $('big').style.display='block'; $('bigCap').textContent='Selected layout (loading a larger view...)';
+  try{ const o=await api('/api/option',{spec,seed,px:1100}); if(selected===seed&&o.image){$('bigImg').src=o.image; $('bigCap').textContent='Selected layout. This is what will be built.'+(o.tight.length?' Tight fit (spacing reduced) for: '+o.tight.join(', ')+'.':'');} }catch(e){}
+}
+async function startBuild(){
+  if(selected===null) return; read(); spec.seed=selected; spec.regenerate_locations=$('regen').checked;
+  try{ await api('/api/build',{spec}); }catch(e){ $('buildState').textContent=e.message; return; }
+  $('buildBtn').disabled=true; ['playBtn','outBtn','logBtn','locBtn'].forEach(b=>$(b).classList.add('hide')); $('log').textContent=''; logCount=0; $('buildState').textContent='Building...';
+  clearInterval(poll); poll=setInterval(tick,900);
+}
+let building='';
+async function loadOld(){
+  let p=[]; try{ p=(await (await fetch('/api/projects')).json()).projects||[]; }catch(e){}
+  if(!p.length){ $('mapList').innerHTML='<p class="sub">No maps yet. Make your first one with the button below.</p>'; return; }
+  $('mapList').innerHTML='<table><tr><th>Map</th><th>Size</th><th>Last built</th><th></th></tr>'+p.map(m=>'<tr><td><b>'+esc(m.name)+'</b></td><td>'+Math.round((m.size_m||0)/1024)+' km</td><td>'+esc(m.when)+'</td><td style="text-align:right"><button onclick="rebuildOld(\''+esc(m.cls)+'\')">Update</button> <button '+(m.playable?'':'disabled ')+'onclick="playOld(\''+esc(m.cls)+'\')">Play</button> <button onclick="paintOld(\''+esc(m.cls)+'\',\''+esc(m.name)+'\')">Paint</button><button onclick="location.href=\'/studio?cls=\'+encodeURIComponent(\''+esc(m.cls)+'\')">3D Studio</button> <button class="ghost" onclick="pictureOld(\''+esc(m.cls)+'\')">Picture</button> <button class="ghost" onclick="renameOld(\''+esc(m.cls)+'\',\''+esc(m.name)+'\')">Rename</button> <button class="ghost" onclick="removeOld(this,\''+esc(m.cls)+'\',\''+esc(m.name)+'\')">Remove</button></td></tr>').join('')+'</table>';
+}
+async function rebuildOld(cls){
+  try{ await api('/api/rebuild',{cls:cls, ground:''}); }catch(e){ $('homeState').textContent=e.message; return; }
+  ['playBtn','outBtn','logBtn','locBtn'].forEach(b=>$(b).classList.add('hide')); $('log').textContent=''; logCount=0; $('buildState').textContent='Building...'; $('homeState').textContent='Updating '+cls+'. This takes a while; you can leave this page open.';
+  clearInterval(poll); poll=setInterval(tick,900);
+}
+async function pictureOld(cls){
+  $('homeState').textContent='Making the map pictures...';
+  try{ await api('/api/mapimage',{cls:cls}); $('homeState').textContent='Saved '+cls+'-map.png and '+cls+'-workshop.jpg in the output folder (opened for you).'; }catch(e){ $('homeState').textContent=e.message; }
+}
+async function renameOld(cls,name){
+  const nn=window.prompt('New name for "'+name+'" (one word works best). Atlas builds the same map again under this name, then removes the old one. This takes as long as a normal build.', name);
+  if(!nn||!nn.trim()||nn.trim()===name) return;
+  try{ await api('/api/rename',{cls:cls,name:nn.trim()}); }catch(e){ $('homeState').textContent=e.message; return; }
+  ['playBtn','outBtn','logBtn','locBtn'].forEach(b=>$(b).classList.add('hide')); $('log').textContent=''; logCount=0; building=nn.trim();
+  $('homeState').textContent='Renaming '+name+' to '+nn.trim()+'...'; clearInterval(poll); poll=setInterval(tick,900);
+}
+async function removeOld(btn,cls,name){
+  if(btn.dataset.sure!=='1'){ btn.dataset.sure='1'; btn.textContent='Really remove?'; btn.style.color='var(--bad)'; setTimeout(()=>{ if(btn.isConnected){ btn.dataset.sure=''; btn.textContent='Remove'; btn.style.color=''; } },4000); return; }
+  try{ await api('/api/remove',{cls:cls}); $('homeState').textContent=name+' was removed.'; }catch(e){ $('homeState').textContent=e.message; }
+  loadOld();
+}
+async function playOld(cls){ try{ await api('/api/open',{what:'play',cls:cls}); }catch(e){ $('homeState').textContent=e.message; } }
+async function tick(){
+  let j; try{ j=await (await fetch('/api/job?since='+logCount)).json(); }catch(e){ return; }
+  if(j.lines.length){ const el=$('log'); el.textContent+=j.lines.join('\n')+'\n'; el.scrollTop=el.scrollHeight; logCount=j.count; }
+  $('bar').style.width=(j.progress*100)+'%'; $('homeBar').style.width=(j.progress*100)+'%';
+  if(j.lines.length) $('homeLine').textContent=j.lines[j.lines.length-1].slice(0,150);
+  for(const l of j.lines){ const m=l.match(/building '([^']+)'/); if(m) building=m[1]; }
+  if(j.running) $('homeState').innerHTML='Building <b>'+esc(building||'a map')+'</b>. You can leave this page open.';
+  if(!j.running){ $('homeState').innerHTML=j.error?'<span class="badc">Stopped. Open the New map tab and scroll to the log.</span>':'<span class="okc">Done. Press Play on the map above.</span>'; loadOld(); }
+  if(!j.running){ clearInterval(poll); $('buildBtn').disabled=false;
+    if(j.error){ $('buildState').innerHTML='<span class="badc">Stopped. See the log.</span>'; $('logBtn').classList.remove('hide'); }
+    else{ $('buildState').innerHTML='<span class="okc">Done.</span>'; $('outBtn').classList.remove('hide'); $('logBtn').classList.remove('hide'); if(j.result&&j.result.launcher) $('playBtn').classList.remove('hide'); if(j.result&&j.result.objects) $('locBtn').classList.remove('hide'); $('regen').checked=false; } }
+}
+function showLib(l){
+  if(!l) return;
+  if(!l.scanned){ $('libState').innerHTML='<span class="badc">Not scanned yet.</span> Run this once (takes under a minute).'; $('libCounts').innerHTML=''; return; }
+  $('libState').innerHTML=(l.calibrated?'<span class="okc">Ready.</span> ':'<span class="badc">Sizes could not be read.</span> ')+l.total+' models, '+l.sized+' with measured sizes. Last scan '+esc(l.when)+'.';
+  $('libCounts').innerHTML=Object.keys(l.counts).sort((a,b)=>l.counts[b]-l.counts[a]).map(k=>'<span class="chip"><b>'+l.counts[k]+'</b> '+esc(k)+'</span>').join('');
+}
+async function scanAssets(){
+  try{ await api('/api/scan',{}); }catch(e){ $('libState').textContent=e.message; return; }
+  $('scanBtn').disabled=true; $('libState').textContent='Scanning...';
+  const t=setInterval(async()=>{ let j; try{ j=await (await fetch('/api/job')).json(); }catch(e){ return; }
+    $('libState').textContent=j.running?('Scanning... '+Math.round(j.progress*100)+'%'):'';
+    if(!j.running){ clearInterval(t); $('scanBtn').disabled=false; const s=await api('/api/status'); showLib(s.library); if(j.error) $('libState').innerHTML='<span class="badc">'+esc(j.error)+'</span>'; }
+  },700);
+}
+async function loadMods(){
+  try{ const r=await api('/api/mods'); $('modPick').innerHTML='<option value="">Pick an installed mod...</option>'+r.mods.map(m=>'<option value="'+esc(m.path)+'">'+esc(m.name)+' ('+m.pbos+' files)</option>').join(''); }catch(e){}
+}
+function showPlaces(p){ p=p||{}; const k=Object.keys(p); $('placeCounts').innerHTML=k.length?k.sort((a,b)=>p[b]-p[a]).map(x=>'<span class="chip"><b>'+p[x]+'</b> '+esc(x.replace('_',' '))+'</span>').join(''):'<span class="ver">Nothing learned yet.</span>'; }
+async function harvestMaps(){
+  try{ await api('/api/harvest',{path:$('harvPath').value.trim()}); }catch(e){ $('harvState').innerHTML='<span class="badc">'+esc(e.message)+'</span>'; return; }
+  $('harvBtn').disabled=true; const box=$('harvLog'); box.classList.remove('hide'); box.textContent=''; let seen=0;
+  const t=setInterval(async()=>{ let j; try{ j=await (await fetch('/api/job?since='+seen)).json(); }catch(e){ return; }
+    if(j.lines.length){ box.textContent+=j.lines.join('\n')+'\n'; box.scrollTop=box.scrollHeight; seen=j.count; }
+    $('harvState').textContent=j.running?('Reading... '+Math.round(j.progress*100)+'%'):'';
+    if(!j.running){ clearInterval(t); $('harvBtn').disabled=false; const s=await api('/api/status'); showPlaces(s.places); if(j.error) $('harvState').innerHTML='<span class="badc">'+esc(j.error)+'</span>'; }
+  },900);
+}
+async function unpackMod(){
+  const path=$('modPath').value.trim()||$('modPick').value; if(!path){ $('libState').textContent='Pick a mod or paste a path first.'; return; }
+  try{ await api('/api/unpack',{path}); }catch(e){ $('libState').innerHTML='<span class="badc">'+esc(e.message)+'</span>'; return; }
+  $('unpackBtn').disabled=$('scanBtn').disabled=true; const box=$('unpackLog'); box.classList.remove('hide'); box.textContent=''; let seen=0;
+  const t=setInterval(async()=>{ let j; try{ j=await (await fetch('/api/job?since='+seen)).json(); }catch(e){ return; }
+    if(j.lines.length){ box.textContent+=j.lines.join('\n')+'\n'; box.scrollTop=box.scrollHeight; seen=j.count; }
+    $('libState').textContent=j.running?('Working... '+Math.round(j.progress*100)+'%'):'';
+    if(!j.running){ clearInterval(t); $('unpackBtn').disabled=$('scanBtn').disabled=false; $('modPath').value=''; const s=await api('/api/status'); showStatus(s); if(j.error) $('libState').innerHTML='<span class="badc">'+esc(j.error)+'</span>'; }
+  },700);
+}
+async function openThing(what){ try{ await api('/api/open',{what}); }catch(e){ $('buildState').textContent=e.message; } }
+const dlg=$('dlg');
+async function quitAtlas(){
+  if(!confirm('Close Atlas? Your maps are saved. Start it again from the Start menu or desktop icon.')) return;
+  let r=await fetch('/api/quit',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>null);
+  if(r&&r.status===409){ if(!confirm('A build is still running and will be lost. Quit anyway?')) return;
+    await fetch('/api/quit',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"force":true}'}).catch(()=>null); }
+  document.body.innerHTML='<p style="padding:40px;font:16px system-ui">Atlas is closed. You can close this window.</p>'; setTimeout(()=>window.close(),600);
+}
+async function openSettings(){ showStatus(await api('/api/status')); $('key').value=''; dlg.showModal(); }
+async function saveSettings(){
+  const body={asset_folders:$('afolders').value,model:$('model').value,output_dir:$('outdir').value,work_drive:$('wd').value,tools_dir:$('tools').value,game_dir:$('game').value,author:$('author').value,bundle_mods:$('bundle').checked};
+  if($('key').value.trim()) body.api_key=$('key').value.trim();
+  await api('/api/settings',body); showStatus(await api('/api/status')); $('key').value='';
+}
+init();
+$('size').addEventListener('change',()=>{ if(spec&&spec.terrain.real&&wmap) setReal(spec.terrain.real.lat,spec.terrain.real.lon); });
+
+// ---------------------------------------------------------------- map painter
+const PT_KINDS=[
+ ['highway','Highway','#ff46c8','A road. Draw it as a line: the land is graded and the asphalt road laid along it.'],
+ ['cement','Cement','#ebebf0','Bare concrete ground.'],
+ ['sand','Sand','#f0d782','Beach sand, also good for sand tracks.'],
+ ['dirt','Dirt','#be783c','Bare dirt.'],
+ ['rock','Rock ground','#7c88a0','Rock surface (the ground itself, no boulders).'],
+ ['jungle','Grass','#5ae66e','Puts the grass floor back.'],
+ ['trees','Jungle trees','#149632','Thick jungle.'],
+ ['clumps','Tree clumps','#aaff3c','Open grass with groups of trees.'],
+ ['clear','Clear trees','#ff8c28','Removes trees and bushes, keeps the ground.'],
+ ['rocks','Rocks','#c9c2b4','Stones and small boulders, set half to four fifths into the ground.'],
+ ['bigrocks','Big rocks','#8d877b','Large outcrops, set half to four fifths into the ground.'],
+ ['flat','Flat area','#50dcff','Levels the painted area into one pad and clears its trees.']];
+const PT_COL={}; PT_KINDS.forEach(k=>PT_COL[k[0]]=k[2]);
+let pt={cls:'',size:0,tiles:null,mine:[],others:[],kind:'highway',cx:0,cz:0,ppm:0.05,imgs:new Map(),stroke:0,dirty:false,down:0,last:null,mouse:null,timer:null};
+function ptRadius(){ const v=+$('ptSize').value/100; return Math.round(2*Math.pow(200,v)); }   // 2 m .. 400 m
+function ptSizeChange(){ $('ptSizeLbl').textContent=pt.kind==='highway'?'(roads have a fixed width)':ptRadius()+' m radius'; ptDraw(); }
+function ptPick(k){ pt.kind=k; document.querySelectorAll('.ptk').forEach(b=>b.classList.toggle('on',b.dataset.k===k)); $('ptErase').checked=false; ptSizeChange(); }
+async function paintOld(cls,name){
+  if(pt.dirty && pt.cls && pt.cls!==cls && !confirm('You have unsaved paint on the other map. Leave it?')) return;
+  $('tPaint').classList.remove('hide'); tab('Paint'); $('ptTitle').textContent='Paint: '+name;
+  $('ptKinds').innerHTML=PT_KINDS.map(k=>'<button class="ptk ghost" data-k="'+k[0]+'" title="'+k[3]+'" onclick="ptPick(\''+k[0]+'\')" style="display:flex;align-items:center;gap:10px;width:100%;margin:0 0 5px;padding:7px 10px;text-align:left"><i style="width:16px;height:16px;border-radius:50%;background:'+k[2]+';flex:none;border:1px solid #0006"></i>'+k[1]+'</button>').join('');
+  pt.cls=cls; pt.tiles=null; pt.imgs=new Map(); pt.mine=[]; pt.others=[]; pt.dirty=false; ptPick(pt.kind); ptLoad();
+}
+async function ptLoad(){
+  clearTimeout(pt.timer);
+  let r; try{ r=await (await fetch('/api/paint?cls='+encodeURIComponent(pt.cls))).json(); }catch(e){ $('ptMsg').textContent='Atlas is not answering.'; return; }
+  if(r.error){ $('ptMsg').textContent=r.error; return; }
+  if(!r.tiles){
+    if(r.preparing&&r.preparing.error){ $('ptMsg').textContent=r.preparing.error; return; }
+    $('ptMsg').textContent='Getting the map picture ready... '+Math.round(((r.preparing&&r.preparing.progress)||0)*100)+'%  (about a minute, once after each update)';
+    pt.timer=setTimeout(ptLoad,1200); return;
+  }
+  $('ptMsg').textContent=''; pt.tiles=r.tiles; $('ptCoverNote').textContent=r.tiles.cover?(r.tiles.cover_exact?'':'(forest areas only until the next update)'):'(after the next update)'; pt.size=r.size_m||r.tiles.sizes[r.tiles.sizes.length-1]; pt.mine=r.mine||[]; pt.others=r.others||[];
+  pt.stroke=pt.mine.reduce((a,m)=>Math.max(a,m[4]),0);
+  const c=$('ptCanvas'); pt.cx=pt.size/2; pt.cz=pt.size/2; pt.ppm=Math.min(c.clientWidth,c.clientHeight)/pt.size*0.96; ptState(); ptDraw();
+}
+function ptState(){ const n=pt.mine.filter(m=>!m[5]).length, b=pt.mine.length-n; $('ptState').textContent=(pt.dirty?'Unsaved changes  -  ':'')+n.toLocaleString()+' new marks, '+b.toLocaleString()+' in the map'; }
+function ptW2S(x,z){ const c=$('ptCanvas'); return [c.clientWidth/2+(x-pt.cx)*pt.ppm, c.clientHeight/2-(z-pt.cz)*pt.ppm]; }
+function ptS2W(sx,sy){ const c=$('ptCanvas'); return [pt.cx+(sx-c.clientWidth/2)/pt.ppm, pt.cz-(sy-c.clientHeight/2)/pt.ppm]; }
+function ptTile(z,x,y,cover){ const k=(cover?'c':'')+z+'/'+x+'/'+y; let im=pt.imgs.get(k); if(!im){ im=new Image(); im.onload=()=>{im.ok=true; ptDraw();}; im.src='/api/tile?cls='+encodeURIComponent(pt.cls)+'&z='+z+'&x='+x+'&y='+y+(cover?'&layer=cover':'')+'&v='+pt.tiles.stamp; pt.imgs.set(k,im); } return im; }
+let ptRaf=0;
+function ptDraw(){ if(ptRaf) return; ptRaf=requestAnimationFrame(()=>{ ptRaf=0; ptPaint(); }); }
+function ptMarks(g,list,alpha,builtToo){
+  const c=$('ptCanvas'), W=c.clientWidth, H=c.clientHeight; let prev=null;
+  for(const m of list){
+    if(m[5] && !builtToo) { prev=null; continue; }
+    const [sx,sy]=ptW2S(m[1],m[2]), r=Math.max(m[3]*pt.ppm,1.2);
+    if(m[0]==='highway'){
+      if(prev && prev[4]===m[4]){ const [px,py]=ptW2S(prev[1],prev[2]); g.globalAlpha=m[5]?0.55:0.95; g.strokeStyle=PT_COL.highway; g.lineWidth=Math.max(12*pt.ppm,2.5); g.lineCap='round'; g.beginPath(); g.moveTo(px,py); g.lineTo(sx,sy); g.stroke(); }
+      prev=m; continue;
+    }
+    prev=null;
+    if(sx<-r||sy<-r||sx>W+r||sy>H+r) continue;
+    g.globalAlpha=(m[5]?0.5:1)*alpha; g.fillStyle=PT_COL[m[0]]||'#fff'; g.beginPath(); g.arc(sx,sy,r,0,6.2832); g.fill();
+  }
+  g.globalAlpha=1;
+}
+function ptPaint(){
+  const c=$('ptCanvas'), dpr=window.devicePixelRatio||1, W=c.clientWidth, H=c.clientHeight;
+  if(c.width!==Math.round(W*dpr)||c.height!==Math.round(H*dpr)){ c.width=Math.round(W*dpr); c.height=Math.round(H*dpr); }
+  const g=c.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); g.fillStyle='#0a1620'; g.fillRect(0,0,W,H);
+  if(!pt.tiles) return;
+  const S=pt.tiles.sizes, T=pt.tiles.tile; let z=0; while(z<S.length-1 && S[z]/pt.size<pt.ppm*0.9) z++;
+  for(let lz of (z>0?[0,z]:[0])){   // the small picture first as a backdrop, then the sharp one over it
+    const px=S[lz]/pt.size, k=pt.ppm/px, n=Math.ceil(S[lz]/T);
+    const [x0,y0]=ptW2S(0,pt.size);   // top-left corner of the map on screen
+    const tx0=Math.max(0,Math.floor((0-x0)/(T*k))), ty0=Math.max(0,Math.floor((0-y0)/(T*k)));
+    const tx1=Math.min(n-1,Math.floor((W-x0)/(T*k))), ty1=Math.min(n-1,Math.floor((H-y0)/(T*k)));
+    g.imageSmoothingEnabled=k<3;
+    for(let ty=ty0;ty<=ty1;ty++) for(let tx=tx0;tx<=tx1;tx++){ const im=ptTile(lz,tx,ty); if(im.ok) g.drawImage(im,x0+tx*T*k,y0+ty*T*k,im.width*k+0.6,im.height*k+0.6); }
+    if(lz===z && pt.tiles.cover && $('ptCover').checked){   // what stands on the land: trees, bushes, rocks
+      g.imageSmoothingEnabled=k<1.5;
+      for(let ty=ty0;ty<=ty1;ty++) for(let tx=tx0;tx<=tx1;tx++){ const im=ptTile(lz,tx,ty,true); if(im.ok) g.drawImage(im,x0+tx*T*k,y0+ty*T*k,im.width*k+0.6,im.height*k+0.6); }
+    }
+  }
+  if($('ptOther').checked) ptMarks(g,pt.others,0.42,$('ptBuilt').checked);
+  ptMarks(g,pt.mine,0.6,$('ptBuilt').checked);
+  if(pt.mouse){ const er=$('ptErase').checked||pt.shift, r=(pt.kind==='highway'&&!er?6:ptRadius())*pt.ppm;
+    g.strokeStyle=er?'#ff5a5a':(PT_COL[pt.kind]||'#fff'); g.lineWidth=2; g.beginPath(); g.arc(pt.mouse[0],pt.mouse[1],Math.max(r,3),0,6.2832); g.stroke();
+    g.strokeStyle='#000a'; g.lineWidth=1; g.beginPath(); g.arc(pt.mouse[0],pt.mouse[1],Math.max(r,3)+1.5,0,6.2832); g.stroke(); }
+}
+function ptApply(sx,sy,first){
+  const [x,z]=ptS2W(sx,sy); if(x<0||z<0||x>pt.size||z>pt.size) return;
+  const er=$('ptErase').checked||pt.shift, R=ptRadius();
+  if(er){ const n=pt.mine.length, all=$('ptBuilt').checked; pt.mine=pt.mine.filter(m=>(m[5]&&!all)||((m[1]-x)**2+(m[2]-z)**2>R*R)); if(pt.mine.length!==n){ pt.dirty=true; ptState(); } return; }
+  const hw=pt.kind==='highway', r=hw?6:R, step=hw?4:Math.max(1,r*0.5);
+  if(first){ pt.stroke++; pt.last=null; }
+  if(pt.last){ const d=Math.hypot(x-pt.last[0],z-pt.last[1]); if(d<step) return;
+    const n=Math.floor(d/step); for(let i=1;i<=n;i++){ const f=i*step/d; pt.mine.push([pt.kind,+(pt.last[0]+(x-pt.last[0])*f).toFixed(1),+(pt.last[1]+(z-pt.last[1])*f).toFixed(1),r,pt.stroke,0]); }
+    const f=n*step/d; pt.last=[pt.last[0]+(x-pt.last[0])*f,pt.last[1]+(z-pt.last[1])*f];
+  } else { pt.mine.push([pt.kind,+x.toFixed(1),+z.toFixed(1),r,pt.stroke,0]); pt.last=[x,z]; }
+  pt.dirty=true; ptState();
+}
+function ptUndo(){ let i=pt.mine.length-1; if(i<0||pt.mine[i][5]) return; const s=pt.mine[i][4]; while(i>=0&&pt.mine[i][4]===s&&!pt.mine[i][5]) i--; pt.mine.length=i+1; pt.dirty=true; ptState(); ptDraw(); }
+async function ptSave(andUpdate){
+  if(!pt.cls) return;
+  try{ await api('/api/paint',{cls:pt.cls,marks:pt.mine}); pt.dirty=false; ptState(); }catch(e){ $('ptState').textContent='Could not save: '+e.message; return; }
+  if(andUpdate){ tab('Home'); rebuildOld(pt.cls); }
+}
+(function(){
+  const c=$('ptCanvas'); if(!c) return;
+  const pos=e=>{ const b=c.getBoundingClientRect(); return [e.clientX-b.left,e.clientY-b.top]; };
+  c.addEventListener('contextmenu',e=>e.preventDefault());
+  c.addEventListener('mousedown',e=>{ if(!pt.tiles) return; e.preventDefault(); const p=pos(e); pt.shift=e.shiftKey;
+    if(e.button===0){ pt.down=1; ptApply(p[0],p[1],true); } else { pt.down=2; pt.grab=[p[0],p[1],pt.cx,pt.cz]; c.style.cursor='grabbing'; } ptDraw(); });
+  window.addEventListener('mouseup',()=>{ if(pt.down){ pt.down=0; pt.last=null; c.style.cursor='crosshair'; } });
+  c.addEventListener('mousemove',e=>{ const p=pos(e); pt.mouse=p; pt.shift=e.shiftKey;
+    if(pt.down===1) ptApply(p[0],p[1],false);
+    else if(pt.down===2){ pt.cx=pt.grab[2]-(p[0]-pt.grab[0])/pt.ppm; pt.cz=pt.grab[3]+(p[1]-pt.grab[1])/pt.ppm; }
+    if(pt.tiles){ const w=ptS2W(p[0],p[1]); $('ptPos').textContent='X '+Math.round(w[0])+'   Z '+Math.round(w[1]); } ptDraw(); });
+  c.addEventListener('mouseleave',()=>{ pt.mouse=null; ptDraw(); });
+  c.addEventListener('wheel',e=>{ if(!pt.tiles) return; e.preventDefault(); const p=pos(e), w=ptS2W(p[0],p[1]);
+    const lo=Math.min(c.clientWidth,c.clientHeight)/pt.size*0.5; pt.ppm=Math.min(8,Math.max(lo,pt.ppm*(e.deltaY<0?1.25:0.8)));
+    pt.cx=w[0]-(p[0]-c.clientWidth/2)/pt.ppm; pt.cz=w[1]+(p[1]-c.clientHeight/2)/pt.ppm; ptDraw(); },{passive:false});
+  window.addEventListener('keydown',e=>{ if($('tabPaint').classList.contains('hide')||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)&&e.target.type!=='range'&&e.target.type!=='checkbox') return;
+    if(e.key==='['||e.key===']'){ $('ptSize').value=Math.max(0,Math.min(100,+$('ptSize').value+(e.key===']'?4:-4))); ptSizeChange(); }
+    if(e.key==='z'&&(e.ctrlKey||e.metaKey)){ e.preventDefault(); ptUndo(); } });
+  window.addEventListener('resize',ptDraw);
+  window.addEventListener('beforeunload',e=>{ if(pt.dirty){ e.preventDefault(); e.returnValue=''; } });
+})();
+</script>
+</body>
+</html>

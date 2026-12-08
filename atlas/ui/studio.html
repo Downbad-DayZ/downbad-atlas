@@ -1,0 +1,291 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Atlas Studio</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0b1218;color:#e8eef2;font:14px/1.4 system-ui,Segoe UI,sans-serif}
+canvas{display:block}
+#bar{position:fixed;left:12px;top:12px;width:250px;background:rgba(14,22,30,.88);border:1px solid #2b3a47;border-radius:10px;padding:12px}
+#bar h1{font-size:15px;margin:0 0 8px}
+#bar button{background:#1c2a36;color:#e8eef2;border:1px solid #33475a;border-radius:6px;padding:6px 8px;margin:2px 2px 2px 0;cursor:pointer;font-size:13px}
+#bar button.on{background:#2f7d4f;border-color:#58b47f}
+#bar button.big{width:100%;margin-top:8px;padding:8px;font-weight:600}
+#bar button.dirty{background:#b5651d;border-color:#ffb066}
+#state{margin-top:6px;font-size:12.5px;color:#9fe0b4}
+#state.dirty{color:#ffb066;font-weight:600}
+#bar label{display:block;margin-top:8px;color:#aebccb;font-size:12px}
+#bar input[type=range]{width:100%}
+#read{position:fixed;left:12px;bottom:12px;background:rgba(14,22,30,.88);border:1px solid #2b3a47;border-radius:8px;padding:8px 12px;font-size:13px}
+#help{position:fixed;right:12px;top:12px;width:250px;background:rgba(14,22,30,.82);border:1px solid #2b3a47;border-radius:10px;padding:10px 12px;font-size:12.5px;color:#c9d4de}
+#help b{color:#fff}
+#msg{color:#ffd27a;min-height:18px;margin-top:6px;font-size:12.5px}
+#load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0b1218;font-size:18px;z-index:5}
+a{color:#8fd0ff}
+</style></head><body>
+<div id="load">Loading the land…</div>
+<div id="bar">
+  <h1 id="title">Atlas Studio</h1>
+  <div id="tools">
+    <button data-t="look" class="on">Look only</button><button data-t="raise">Raise</button><button data-t="lower">Lower</button>
+    <button data-t="smooth">Smooth</button><button data-t="flatten">Flatten</button><button data-t="rough">Roughen</button><button data-t="erase">Put back</button>
+  </div>
+  <div style="margin-top:8px;color:#aebccb;font-size:12px">Shapes: click points on the land, then press Enter</div>
+  <div id="shapes"><button data-t="lake">Lake</button><button data-t="river">River</button><button data-t="mountain">Mountain</button><button data-t="airfield">Airfield</button></div>
+  <div id="hint" style="font-size:12px;color:#ffd27a;min-height:16px"></div>
+  <label>Brush size: <span id="rv"></span> m</label><input id="rad" type="range" min="10" max="800" value="120">
+  <label>Strength: <span id="sv"></span></label><input id="str" type="range" min="1" max="100" value="25">
+  <label style="color:#e8eef2"><input id="deep" type="checkbox"> Allow digging deeper than 6 m under water</label>
+  <button id="undo">Undo (Ctrl+Z)</button><button id="water">Water on/off</button>
+  <button id="btrees">Trees on/off</button><button id="broads">Roads and lots on/off</button>
+  <button id="lock" style="width:100%">Roads and lots: free to change</button>
+  <button id="save" class="big">Save sculpting</button>
+  <button id="clear" style="width:100%;margin-top:6px">Clear all sculpting</button>
+  <div id="stale" style="display:none;margin-top:6px;padding:6px;border-radius:6px;background:#7a2222;font-size:12.5px">The map has been rebuilt since you opened this page. Save your work, then press F5 to see the new land.</div>
+  <div id="state">Nothing changed yet.</div>
+  <div id="msg"></div>
+  <div style="margin-top:6px;font-size:12px"><a href="/">Back to Atlas</a></div>
+</div>
+<div id="help"><b>Moving</b><br>W A S D fly, Q down, E up, Shift faster<br>Hold the right mouse button and drag to look<br>Mouse wheel moves forward and back<br><br>
+<b>Sculpting</b><br>Pick a tool, then hold the left mouse button on the land. Flatten levels to the height where you first click. Put back returns land to how it was before any sculpting. Water appears wherever land goes below sea level.<br><br>
+<b>Shapes</b><br>Lake and Mountain: click round the outline. River: click along its course (Brush size sets its width). Airfield: click the two ends of the runway. Enter finishes, Esc cancels. Strength sets how tall a mountain is.<br><br>
+<b>Lock</b><br>Lock roads and lots once you like where they are, so later sculpting never moves them.<br><br>
+<b>Trees and roads</b><br>Trees, bushes and rocks appear when you fly low. Roads are the grey and brown ribbons; poles mark the lots (yellow for major places). Point at a pole to read what it is. Both can be switched off.<br><br>
+<b>Objects</b><br>Search the list at the bottom right, click a model, then click the land to place it. Placed objects show as boxes of the model's true size.<br><br>
+<b>Building it in</b><br>Save, then click Update on the map in Atlas. Roads, lots and jungle are planned again on your new land.</div>
+<div id="objs" style="position:fixed;right:12px;bottom:12px;width:300px;background:rgba(14,22,30,.9);border:1px solid #2b3a47;border-radius:10px;padding:10px 12px;font-size:12.5px">
+  <b>Objects</b> <span id="ocount" style="color:#aebccb"></span><br>
+  <button id="oplace">Place</button><button id="oselect">Select and move</button>
+  <input id="osearch" placeholder="Search buildings, walls, wrecks…" style="width:100%;box-sizing:border-box;margin-top:6px;padding:5px;background:#101a23;color:#e8eef2;border:1px solid #33475a;border-radius:5px">
+  <div id="olist" style="max-height:170px;overflow:auto;margin-top:4px"></div>
+  <div id="ocur" style="color:#ffd27a;margin-top:4px;min-height:16px"></div>
+  <div style="color:#aebccb;margin-top:4px">R / T turn (Shift = fine), PgUp / PgDn raise and lower, Del removes, Ctrl+D copies. In Select, drag an object to move it.</div>
+</div>
+<style>#objs button{background:#1c2a36;color:#e8eef2;border:1px solid #33475a;border-radius:6px;padding:5px 8px;margin:4px 4px 0 0;cursor:pointer}#objs button.on{background:#2f7d4f;border-color:#58b47f}#olist div{padding:2px 4px;cursor:pointer;border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#olist div:hover{background:#22384a}</style>
+<div id="read"></div>
+<script type="module">
+import * as THREE from '/ui/three.module.min.js';
+const $=id=>document.getElementById(id), cls=new URLSearchParams(location.search).get('cls')||'';
+$('title').textContent='Atlas Studio: '+cls;
+let n,cell,size,H,H0,B,chunks=[],tool='look',dirty=false,stamp0=0;
+const CH=128;
+const say=t=>{$('msg').textContent=t||''};
+function mark(d,when){ dirty=d; $('save').classList.toggle('dirty',d); $('state').classList.toggle('dirty',d); $('save').textContent=d?'Save sculpting (NOT SAVED)':'Save sculpting';
+  $('state').textContent=d?'You have changes that are not saved. Update will not include them.':(when?'Saved at '+when+'. Now click Update on this map in Atlas.':'Nothing changed yet.'); }
+
+const renderer=new THREE.WebGLRenderer({antialias:true}); renderer.setPixelRatio(Math.min(devicePixelRatio,2)); document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x9fc4dc); scene.fog=new THREE.Fog(0x9fc4dc,6000,26000);
+const cam=new THREE.PerspectiveCamera(60,1,2,45000);
+scene.add(new THREE.HemisphereLight(0xdfeeff,0x4a5a3a,1.15)); const sun=new THREE.DirectionalLight(0xfff2dc,1.6); sun.position.set(-0.5,0.8,-0.35); scene.add(sun);
+function fit(){ renderer.setSize(innerWidth,innerHeight); cam.aspect=innerWidth/innerHeight; cam.updateProjectionMatrix(); } addEventListener('resize',fit); fit();
+
+const hAt=(r,c)=>H[Math.min(n-1,Math.max(0,r))*n+Math.min(n-1,Math.max(0,c))];
+function ground(x,z){ const fc=Math.min(n-1.001,Math.max(0,x/cell)), fr=Math.min(n-1.001,Math.max(0,z/cell)), c=fc|0, r=fr|0, u=fc-c, v=fr-r;
+  return (H[r*n+c]*(1-u)+H[r*n+c+1]*u)*(1-v)+(H[(r+1)*n+c]*(1-u)+H[(r+1)*n+c+1]*u)*v; }
+
+function indexFor(rows,cols,step){ const a=[]; for(let r=0;r+step<=rows-1;r+=step) for(let c=0;c+step<=cols-1;c+=step){ const i=r*cols+c, j=i+step, k=i+step*cols, l=k+step; a.push(i,k,j, j,k,l); } return new THREE.BufferAttribute(new Uint32Array(a),1); }
+const sharedIndex={};
+function fillChunk(ch){ const p=ch.pos, nm=ch.nrm; let o=0;
+  for(let r=ch.r0;r<=ch.r1;r++) for(let c=ch.c0;c<=ch.c1;c++){ p[o+1]=H[r*n+c];
+    const dx=(hAt(r,c+1)-hAt(r,c-1))/(2*cell), dz=(hAt(r+1,c)-hAt(r-1,c))/(2*cell), l=1/Math.hypot(dx,1,dz); nm[o]=-dx*l; nm[o+1]=l; nm[o+2]=-dz*l; o+=3; }
+  ch.geo.attributes.position.needsUpdate=true; ch.geo.attributes.normal.needsUpdate=true; }
+function build(tex){
+  const mat=new THREE.MeshLambertMaterial({map:tex});
+  for(let r0=0;r0<n-1;r0+=CH) for(let c0=0;c0<n-1;c0+=CH){
+    const r1=Math.min(r0+CH,n-1), c1=Math.min(c0+CH,n-1), rows=r1-r0+1, cols=c1-c0+1;
+    const pos=new Float32Array(rows*cols*3), nrm=new Float32Array(rows*cols*3), uv=new Float32Array(rows*cols*2); let o=0,q=0;
+    for(let r=r0;r<=r1;r++) for(let c=c0;c<=c1;c++){ pos[o]=c*cell; pos[o+2]=r*cell; o+=3; uv[q++]=c/(n-1); uv[q++]=1-r/(n-1); }
+    const geo=new THREE.BufferGeometry(); geo.setAttribute('position',new THREE.BufferAttribute(pos,3)); geo.setAttribute('normal',new THREE.BufferAttribute(nrm,3)); geo.setAttribute('uv',new THREE.BufferAttribute(uv,2));
+    const key=rows+'x'+cols, ch={r0,r1,c0,c1,rows,cols,pos,nrm,geo,lod:-1,key};
+    if(!sharedIndex[key]) sharedIndex[key]=[1,2,4,8].map(s=>indexFor(rows,cols,s));
+    geo.boundingSphere=new THREE.Sphere(new THREE.Vector3((c0+c1)/2*cell,200,(r0+r1)/2*cell),CH*cell*0.75+900);
+    fillChunk(ch); ch.mesh=new THREE.Mesh(geo,mat); scene.add(ch.mesh); chunks.push(ch); }
+}
+function pickLod(){ for(const ch of chunks){ const s=ch.geo.boundingSphere.center, d=Math.hypot(s.x-cam.position.x,s.z-cam.position.z,cam.position.y*0.6);
+    const want=(ch.rows===CH+1&&ch.cols===CH+1)?(d<2600?0:d<6000?1:d<12000?2:3):0; if(want!==ch.lod){ ch.lod=want; ch.geo.setIndex(sharedIndex[ch.key][want]); } } }
+
+// ---- water, brush ring
+const water=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({color:0x2a86ad,transparent:true,opacity:0.5,depthWrite:false})); water.rotation.x=-Math.PI/2;
+const ringGeo=new THREE.BufferGeometry(); ringGeo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(97*3),3));
+const ring=new THREE.Line(ringGeo,new THREE.LineBasicMaterial({color:0xffffff,depthTest:false})); ring.renderOrder=9; ring.frustumCulled=false; scene.add(ring);
+
+// ---- flying
+let yaw=0.6,pitch=-0.75,keys={},looking=false,painting=false,mouse={x:0,y:0},hit=null,flatY=0;
+const dirOf=()=>new THREE.Vector3(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
+addEventListener('keydown',e=>{ if(e.ctrlKey&&e.key.toLowerCase()==='z'){ undo(); e.preventDefault(); return; } keys[e.key.toLowerCase()]=true; });
+addEventListener('keyup',e=>{ keys[e.key.toLowerCase()]=false; });
+const cv=renderer.domElement; cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('mousedown',e=>{ if(e.button===2||e.button===1||tool==='look'){ looking=true; } else if(e.button===0){ if(tool==='place'||tool==='select'){ objClick(); } else if(SHAPES.includes(tool)){ if(hit) addPoint(); } else if(hit){ painting=true; strokeStart(); flatY=ground(hit.x,hit.z); } } });
+cv.addEventListener('dblclick',()=>{ if(draft.length) finishShape(); });
+addEventListener('mouseup',()=>{ looking=false; if(painting){ painting=false; strokeEnd(); } });
+addEventListener('mousemove',e=>{ if(looking){ yaw+=e.movementX*0.0028; pitch=Math.max(-1.55,Math.min(1.2,pitch-e.movementY*0.0028)); } mouse.x=e.clientX; mouse.y=e.clientY; });
+cv.addEventListener('wheel',e=>{ const d=dirOf(), h=Math.max(30,cam.position.y-ground(cam.position.x,cam.position.z)); cam.position.addScaledVector(d,-Math.sign(e.deltaY)*h*0.18); e.preventDefault(); },{passive:false});
+function fly(dt){ const h=Math.max(20,cam.position.y-ground(cam.position.x,cam.position.z)), sp=Math.min(2500,Math.max(40,h*1.1))*(keys.shift?4:1)*dt, d=dirOf(), right=new THREE.Vector3(Math.cos(yaw),0,Math.sin(yaw));
+  if(keys.w) cam.position.addScaledVector(d,sp); if(keys.s) cam.position.addScaledVector(d,-sp); if(keys.d) cam.position.addScaledVector(right,sp); if(keys.a) cam.position.addScaledVector(right,-sp);
+  if(keys.e) cam.position.y+=sp; if(keys.q) cam.position.y-=sp;
+  cam.position.y=Math.max(cam.position.y,ground(cam.position.x,cam.position.z)+3); cam.lookAt(cam.position.clone().add(d)); }
+
+// ---- where the mouse points on the land
+const ray=new THREE.Raycaster();
+function pick(){ ray.setFromCamera(new THREE.Vector2(mouse.x/innerWidth*2-1,-(mouse.y/innerHeight)*2+1),cam); const o=ray.ray.origin, d=ray.ray.direction; let t=0, prev=0;
+  for(let i=0;i<600&&t<40000;i++){ const x=o.x+d.x*t, y=o.y+d.y*t, z=o.z+d.z*t; if(x<0||z<0||x>size||z>size){ if(y<-50) return null; prev=t; t+=60; continue; }
+    const g=Math.max(ground(x,z),0); if(y<=g){ let a=prev,b=t; for(let k=0;k<14;k++){ const m=(a+b)/2; (o.y+d.y*m<=Math.max(ground(o.x+d.x*m,o.z+d.z*m),0))?b=m:a=m; } return {x:o.x+d.x*b,z:o.z+d.z*b}; }
+    prev=t; t+=Math.max(2,(y-g)*0.45); }
+  return null; }
+
+// ---- sculpting
+let undoStack=[],stroke=null;
+function strokeStart(){ stroke=new Map(); }
+function strokeEnd(){ if(stroke&&stroke.size){ refreshTrees(); drawPlan(); reseat(); undoStack.push(stroke); if(undoStack.length>60) undoStack.shift(); mark(true); say(''); } stroke=null; }
+function keep(ch){ if(stroke.has(ch)) return; const b=new Float32Array(ch.rows*ch.cols); let o=0; for(let r=ch.r0;r<=ch.r1;r++) for(let c=ch.c0;c<=ch.c1;c++) b[o++]=H[r*n+c]; stroke.set(ch,b); }
+function undo(){ const s=undoStack.pop(); if(!s){ say('Nothing to undo.'); return; } if(s.isShape) shapes.pop(); for(const [ch,b] of s){ let o=0; for(let r=ch.r0;r<=ch.r1;r++) for(let c=ch.c0;c<=ch.c1;c++) H[r*n+c]=b[o++]; }
+  for(const ch of chunks) if([...s.keys()].some(k=>Math.abs(k.r0-ch.r0)<=CH&&Math.abs(k.c0-ch.c0)<=CH)) fillChunk(ch); say('Undone.'); mark(true); refreshTrees(); drawPlan(); }
+function touched(r0,r1,c0,c1){ return chunks.filter(ch=>ch.r1>=r0-1&&ch.r0<=r1+1&&ch.c1>=c0-1&&ch.c0<=c1+1); }
+function sculpt(dt){ const R=+$('rad').value, S=+$('str').value/100, rc=Math.ceil(R/cell), cr=Math.round(hit.z/cell), cc=Math.round(hit.x/cell);
+  const r0=Math.max(1,cr-rc), r1=Math.min(n-2,cr+rc), c0=Math.max(1,cc-rc), c1=Math.min(n-2,cc+rc), list=touched(r0,r1,c0,c1); list.forEach(keep);
+  const src=(tool==='smooth')?H.slice((r0-1)*n,(r1+2)*n):null;
+  for(let r=r0;r<=r1;r++) for(let c=c0;c<=c1;c++){ const d=Math.hypot(c*cell-hit.x,r*cell-hit.z)/R; if(d>=1) continue; const w=(1-d*d)*(1-d*d), i=r*n+c;
+    if(tool==='raise') H[i]+=S*14*dt*w; else if(tool==='lower'){ const floor=$('deep').checked?-400:-6; if(H[i]>floor) H[i]=Math.max(floor,H[i]-S*14*dt*w); }
+    else if(tool==='erase') H[i]+=(B[i]-H[i])*Math.min(1,S*8*dt)*Math.min(1,w*3);
+    else if(tool==='flatten') H[i]+=(flatY-H[i])*Math.min(1,S*6*dt)*Math.min(1,w*3);
+    else if(tool==='smooth'){ const o=i-(r0-1)*n, a=(src[o-1]+src[o+1]+src[o-n]+src[o+n]+src[o-n-1]+src[o-n+1]+src[o+n-1]+src[o+n+1])/8; H[i]+=(a-H[i])*Math.min(1,S*10*dt)*w; }
+    else if(tool==='rough'){ const k=Math.sin(c*12.9898+r*78.233)*43758.5453; H[i]+=((k-Math.floor(k))-0.5)*S*18*dt*w; } }
+  list.forEach(fillChunk); }
+function drawRing(){ const R=tool==='river'?Math.max(12,Math.min(200,+$('rad').value))/2:+$('rad').value, p=ringGeo.attributes.position.array; ring.visible=!!hit&&tool!=='look'&&tool!=='place'&&tool!=='select'&&(tool==='river'||!SHAPES.includes(tool)); if(!ring.visible) return;
+  for(let i=0;i<=96;i++){ const a=i/96*Math.PI*2, x=hit.x+Math.cos(a)*R, z=hit.z+Math.sin(a)*R; p[i*3]=x; p[i*3+1]=Math.max(ground(Math.min(size,Math.max(0,x)),Math.min(size,Math.max(0,z))),0)+1.5; p[i*3+2]=z; } ringGeo.attributes.position.needsUpdate=true; }
+
+// ---- trees, bushes and rocks of the last build, drawn near the camera and standing on the land as it is now
+const TS=256, NEAR=1500; let objN=0,ox,oz,oh,ok,tileStart,tileIdx,tilesW=0,showTrees=true,showPlan=true; const live=new Map();
+function combo(parts){ let P=[],N=[],C=[]; for(const [g,col] of parts){ const q=g.index?g.toNonIndexed():g, c=new THREE.Color(col); P.push(...q.attributes.position.array); N.push(...q.attributes.normal.array); for(let i=0;i<q.attributes.position.count;i++) C.push(c.r,c.g,c.b); }
+  const o=new THREE.BufferGeometry(); o.setAttribute('position',new THREE.Float32BufferAttribute(P,3)); o.setAttribute('normal',new THREE.Float32BufferAttribute(N,3)); o.setAttribute('color',new THREE.Float32BufferAttribute(C,3)); return o; }
+const at=(g,x,y,z,sx,sy,sz)=>{ g.scale(sx,sy,sz); g.translate(x,y,z); return g; };
+const KIND=[ combo([[at(new THREE.CylinderGeometry(0.02,0.03,0.5,5),0,0.25,0,1,1,1),0x4a3a2a],[at(new THREE.IcosahedronGeometry(0.5,0),0,0.68,0,0.42,0.64,0.42),0x21521f]]),
+  combo([[at(new THREE.CylinderGeometry(0.014,0.02,0.86,5),0,0.43,0,1,1,1),0x6b5a45],[at(new THREE.ConeGeometry(0.5,0.3,7),0,0.9,0,0.42,0.7,0.42),0x3f7a2c]]),
+  combo([[at(new THREE.IcosahedronGeometry(0.5,0),0,0.45,0,1.2,0.9,1.2),0x2f6a2a]]),
+  combo([[at(new THREE.IcosahedronGeometry(0.5,0),0,0.3,0,1.6,1.0,1.3),0x77777a]]) ];
+const treeMat=new THREE.MeshLambertMaterial({vertexColors:true});
+function loadObjects(buf){ if(buf.byteLength<8) return; const dv=new DataView(buf); objN=dv.getUint32(4,true); ox=new Float32Array(objN); oz=new Float32Array(objN); oh=new Float32Array(objN); ok=new Uint8Array(objN);
+  tilesW=Math.ceil(size/TS); const cnt=new Uint32Array(tilesW*tilesW+1), tl=new Uint32Array(objN);
+  for(let i=0;i<objN;i++){ const o=8+i*6; ox[i]=dv.getUint16(o,true)/65535*size; oz[i]=size-dv.getUint16(o+2,true)/65535*size; oh[i]=dv.getUint8(o+4)/2; ok[i]=dv.getUint8(o+5); const t=Math.min(tilesW-1,ox[i]/TS|0)+Math.min(tilesW-1,oz[i]/TS|0)*tilesW; tl[i]=t; cnt[t+1]++; }
+  for(let t=0;t<tilesW*tilesW;t++) cnt[t+1]+=cnt[t]; tileStart=cnt.slice(); tileIdx=new Uint32Array(objN); const fill=cnt.slice(0,tilesW*tilesW); for(let i=0;i<objN;i++) tileIdx[fill[tl[i]]++]=i; }
+const M4=new THREE.Matrix4(), Q=new THREE.Quaternion(), UP=new THREE.Vector3(0,1,0), V1=new THREE.Vector3(), V2=new THREE.Vector3();
+function makeTile(t){ const a=tileStart[t], b=tileStart[t+1], per=[0,0,0,0]; for(let j=a;j<b;j++) per[ok[tileIdx[j]]]++; const meshes=[];
+  for(let k=0;k<4;k++){ if(!per[k]) continue; const im=new THREE.InstancedMesh(KIND[k],treeMat,per[k]); let q=0;
+    for(let j=a;j<b;j++){ const i=tileIdx[j]; if(ok[i]!==k) continue; const g=ground(ox[i],oz[i]), hgt=g<0.3?0:Math.max(1,oh[i]), wide=k===3?hgt:k===2?hgt*1.1:hgt; Q.setFromAxisAngle(UP,(i*2.399)%6.283);
+      M4.compose(V1.set(ox[i],g-(k===3?hgt*0.3:0),oz[i]),Q,V2.set(wide,hgt,wide)); im.setMatrixAt(q++,M4); }
+    im.frustumCulled=false; im.visible=showTrees; scene.add(im); meshes.push(im); }
+  live.set(t,meshes); }
+function dropTile(t){ for(const m of live.get(t)||[]){ scene.remove(m); m.dispose(); } live.delete(t); }
+let treeTick=0, stale=new Set();
+function refreshTrees(){ for(const t of live.keys()) stale.add(t); }
+function trees(){ if(!objN||!showTrees) return; if(++treeTick%6) return; const g=ground(Math.min(size,Math.max(0,cam.position.x)),Math.min(size,Math.max(0,cam.position.z))), high=cam.position.y-g;
+  const d=dirOf(), fx=cam.position.x+d.x*Math.min(900,high*1.2), fz=cam.position.z+d.z*Math.min(900,high*1.2), R=high>2600?0:NEAR; const want=new Set();
+  if(R){ const t0x=Math.max(0,(fx-R)/TS|0), t1x=Math.min(tilesW-1,(fx+R)/TS|0), t0z=Math.max(0,(fz-R)/TS|0), t1z=Math.min(tilesW-1,(fz+R)/TS|0);
+    for(let tz=t0z;tz<=t1z;tz++) for(let tx=t0x;tx<=t1x;tx++) if(Math.hypot((tx+0.5)*TS-fx,(tz+0.5)*TS-fz)<R+TS*0.7) want.add(tx+tz*tilesW); }
+  for(const t of [...live.keys()]) if(!want.has(t)) dropTile(t);
+  let made=0; for(const t of want){ if(made>=3) break; if(!live.has(t)){ makeTile(t); made++; } else if(stale.has(t)){ dropTile(t); makeTile(t); stale.delete(t); made++; } } }
+
+// ---- the plan: roads as ribbons on the land, lots as poles (yellow = major place, red = the rest)
+let plan={sites:[],roads:[]}, planGroup=new THREE.Group(); scene.add(planGroup);
+function drawPlan(){ while(planGroup.children.length){ const c=planGroup.children.pop(); c.geometry&&c.geometry.dispose(); }
+  const tiers={main:[5.5,0x3a3a3f],minor:[4.2,0x55555b],track:[2.6,0x8a6a45],path:[1.2,0xa08862]};
+  for(const tier in tiers){ const [hw,col]=tiers[tier], P=[], I=[];
+    for(const [t,pts] of plan.roads){ if(t!==tier||pts.length<2) continue; const base=P.length/3;
+      for(let i=0;i<pts.length;i++){ const x=pts[i][0], z=size-pts[i][1], a=pts[Math.max(0,i-1)], b=pts[Math.min(pts.length-1,i+1)]; let dx=b[0]-a[0], dz=-(b[1]-a[1]); const l=Math.hypot(dx,dz)||1; dx/=l; dz/=l;
+        const y=Math.max(ground(Math.min(size,Math.max(0,x)),Math.min(size,Math.max(0,z))),0)+0.6; P.push(x-dz*hw,y,z+dx*hw, x+dz*hw,y,z-dx*hw); if(i){ const k=base+i*2; I.push(k-2,k-1,k, k-1,k+1,k); } } }
+    if(!P.length) continue; const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(P,3)); g.setIndex(I); g.computeVertexNormals();
+    planGroup.add(new THREE.Mesh(g,new THREE.MeshLambertMaterial({color:col,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2}))); }
+  const pole=new THREE.CylinderGeometry(1.2,1.2,45,6); pole.translate(0,22.5,0);
+  for(const big of [true,false]){ const list=plan.sites.filter(s=>!!s.big===big); if(!list.length) continue; const im=new THREE.InstancedMesh(pole,new THREE.MeshBasicMaterial({color:big?0xffe030:0xff3030}),list.length);
+    list.forEach((s,i)=>{ const x=s.x, z=size-s.z; M4.makeTranslation(x,Math.max(ground(x,z),0),z); im.setMatrixAt(i,M4); }); im.frustumCulled=false; planGroup.add(im); }
+  planGroup.visible=showPlan; }
+function nearLot(){ if(!hit||!showPlan) return ''; let best=null,bd=120; for(const s of plan.sites){ const d=Math.hypot(s.x-hit.x,(size-s.z)-hit.z); if(d<bd){ bd=d; best=s; } } return best?('   Lot '+best.id+': '+best.label):''; }
+$('btrees').onclick=()=>{ showTrees=!showTrees; for(const ms of live.values()) for(const m of ms) m.visible=showTrees; };
+$('broads').onclick=()=>{ showPlan=!showPlan; planGroup.visible=showPlan; };
+
+// ---- objects: pick a model from the library, place it on the land, select, move, turn, raise, copy, delete
+let lib=[],libBy=new Map(),items=[],cur=null,curYaw=0,sel=null,dragging=false; const objGroup=new THREE.Group(); scene.add(objGroup);
+const CATCOL={residential:0xc9a48c,industrial:0x9aa3ad,military:0x7f8f6a,wall:0x8b867d,wreck:0x8a5a3c,road:0x44444a,rail:0x6a5a4c,ruin:0xa59c8c};
+const boxGeo=new THREE.BoxGeometry(1,1,1), edgeGeo=new THREE.EdgesGeometry(boxGeo);
+const ghost=new THREE.Mesh(boxGeo,new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0.45,depthWrite:false})); ghost.visible=false; scene.add(ghost);
+function dims(pth){ const m=libBy.get(pth); return m?{w:Math.max(0.3,m[5]-m[2]),h:Math.max(0.3,m[6]-m[3]),l:Math.max(0.3,m[7]-m[4]),cx:(m[5]+m[2])/2,cz:(m[7]+m[4])/2,cat:m[1]}:{w:4,h:3,l:4,cx:0,cz:0,cat:'other'}; }
+function seat(mesh,it){ const d=dims(it.p), k=it.s||1, x=it.x, z=size-it.z, g=Math.max(ground(Math.min(size,Math.max(0,x)),Math.min(size,Math.max(0,z))),-50), a=it.yaw*Math.PI/180;
+  mesh.scale.set(d.w*k,d.h*k,d.l*k); mesh.rotation.set(0,-a,0); mesh.position.set(x+(d.cx*Math.cos(a)+d.cz*Math.sin(a))*k, g+(it.off||0)+d.h*k/2, z+(d.cx*Math.sin(a)-d.cz*Math.cos(a))*k); }
+function addMesh(it){ const d=dims(it.p), m=new THREE.Mesh(boxGeo,new THREE.MeshLambertMaterial({color:CATCOL[d.cat]||0xb0aaa0})); m.add(new THREE.LineSegments(edgeGeo,new THREE.LineBasicMaterial({color:0x202020}))); it.mesh=m; seat(m,it); objGroup.add(m); }
+function reseat(){ for(const it of items) seat(it.mesh,it); }
+function setSel(it){ if(sel&&sel.mesh) sel.mesh.children[0].material.color.set(0x202020); sel=it; if(sel) sel.mesh.children[0].material.color.set(0xffff00); $('ocur').textContent=sel?('Selected: '+sel.p.split('\\').pop()):(cur?('Placing: '+cur.split('\\').pop()):''); }
+function count(){ $('ocount').textContent=items.length?('('+items.length+' placed)'):''; }
+function pickItem(){ if(!hit) return null; let best=null,bd=1e9; for(const it of items){ const d=dims(it.p), r=Math.max(d.w,d.l)*(it.s||1)/2+2, q=Math.hypot(it.x-hit.x,(size-it.z)-hit.z); if(q<r&&q<bd){ bd=q; best=it; } } return best; }
+function objClick(){ if(tool==='place'){ if(!cur||!hit) return; const it={p:cur,x:hit.x,z:size-hit.z,off:0,yaw:curYaw,s:1}; items.push(it); addMesh(it); count(); mark(true); }
+  else { setSel(pickItem()); dragging=!!sel; } }
+function objFrame(){ ghost.visible=tool==='place'&&!!cur&&!!hit; if(ghost.visible) seat(ghost,{p:cur,x:hit.x,z:size-hit.z,off:0,yaw:curYaw,s:1}); if(tool==='select'&&dragging&&sel&&hit){ sel.x=hit.x; sel.z=size-hit.z; seat(sel.mesh,sel); dirty||mark(true); } }
+function showList(){ const q=$('osearch').value.trim().toLowerCase().split(/\s+/).filter(Boolean), out=[]; for(const m of lib){ const nm=m[0].toLowerCase(); if(m[1]==='plant'||m[1]==='rock') continue; if(!q.length&&(m[1]==='furniture'||Math.max(m[5]-m[2],m[7]-m[4])<5)) continue; if(q.every(w=>nm.includes(w)||m[1].includes(w))){ out.push(m); if(out.length>=60) break; } }
+  $('olist').innerHTML=''; for(const m of out){ const d=document.createElement('div'); d.textContent=m[0].split('\\').pop().replace('.p3d','')+'  ('+m[1]+', '+(m[5]-m[2]).toFixed(0)+' x '+(m[7]-m[4]).toFixed(0)+' m)'; d.title=m[0]; d.onclick=()=>{ cur=m[0].toLowerCase(); setTool('place'); setSel(null); }; $('olist').appendChild(d); } }
+function setTool(t){ tool=t; draft=[]; document.querySelectorAll('#tools button,#shapes button').forEach(x=>x.classList.remove('on')); $('oplace').classList.toggle('on',t==='place'); $('oselect').classList.toggle('on',t==='select'); $('hint').textContent=''; if(t!=='select') setSel(null); else $('ocur').textContent=''; if(t==='place') $('ocur').textContent=cur?('Placing: '+cur.split('\\').pop()):'Pick a model from the list first.'; }
+window.studioPlace=(p,x,z,yaw)=>{ const it={p:p.toLowerCase(),x,z,off:0,yaw:yaw||0,s:1}; items.push(it); addMesh(it); count(); return {placed:items.length,size:dims(it.p)}; };
+$('oplace').onclick=()=>setTool('place'); $('oselect').onclick=()=>setTool('select'); $('osearch').oninput=showList;
+addEventListener('keydown',e=>{ if(document.activeElement===$('osearch')) return; const k=e.key.toLowerCase(), step=e.shiftKey?1:15;
+  if(k==='r'||k==='t'){ const dq=(k==='r'?step:-step); if(tool==='select'&&sel){ sel.yaw=(sel.yaw+dq+360)%360; seat(sel.mesh,sel); mark(true); } else if(tool==='place') curYaw=(curYaw+dq+360)%360; }
+  if(tool==='select'&&sel){ if(e.key==='PageUp'||e.key==='PageDown'){ sel.off=(sel.off||0)+(e.key==='PageUp'?0.25:-0.25); seat(sel.mesh,sel); mark(true); e.preventDefault(); }
+    if(e.key==='Delete'){ objGroup.remove(sel.mesh); items=items.filter(i=>i!==sel); setSel(null); count(); mark(true); }
+    if(e.ctrlKey&&k==='d'){ const it={p:sel.p,x:sel.x+6,z:sel.z,off:sel.off,yaw:sel.yaw,s:sel.s}; items.push(it); addMesh(it); setSel(it); count(); mark(true); e.preventDefault(); } } });
+addEventListener('mouseup',()=>{ dragging=false; });
+
+// ---- controls
+const SHAPES=['lake','river','mountain','airfield'], HINT={lake:'Click round the lake shore, then Enter.',river:'Click along the river, then Enter.',mountain:'Click round the foot of the mountain, then Enter.',airfield:'Click one end of the runway, then the other.'};
+document.querySelectorAll('#tools button,#shapes button').forEach(b=>b.onclick=()=>{ tool=b.dataset.t; draft=[]; $('oplace').classList.remove('on'); $('oselect').classList.remove('on'); setSel(null); document.querySelectorAll('#tools button,#shapes button').forEach(x=>x.classList.toggle('on',x===b)); $('hint').textContent=HINT[tool]||''; });
+
+// ---- shapes: lakes, rivers, mountains and airfields drawn as outlines and cut into the land in one go
+let draft=[],shapes=[];
+const draftGeo=new THREE.BufferGeometry(); draftGeo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(260*3),3));
+const draftLine=new THREE.Line(draftGeo,new THREE.LineBasicMaterial({color:0xffe14d,depthTest:false})); draftLine.renderOrder=10; draftLine.frustumCulled=false; scene.add(draftLine);
+function drawDraft(){ const p=draftGeo.attributes.position.array, pts=draft.slice(); if(hit&&SHAPES.includes(tool)&&draft.length) pts.push([hit.x,hit.z]); if((tool==='lake'||tool==='mountain')&&pts.length>2) pts.push(pts[0]);
+  draftLine.visible=pts.length>1; const k=Math.min(pts.length,260); for(let i=0;i<k;i++){ p[i*3]=pts[i][0]; p[i*3+1]=Math.max(ground(pts[i][0],pts[i][1]),0)+3; p[i*3+2]=pts[i][1]; } draftGeo.setDrawRange(0,k); draftGeo.attributes.position.needsUpdate=true; }
+function addPoint(){ draft.push([hit.x,hit.z]); if(tool==='airfield'&&draft.length===2) finishShape(); }
+const dSeg=(px,pz,a,b)=>{ const vx=b[0]-a[0], vz=b[1]-a[1], L=vx*vx+vz*vz||1, t=Math.max(0,Math.min(1,((px-a[0])*vx+(pz-a[1])*vz)/L)); return Math.hypot(px-a[0]-vx*t,pz-a[1]-vz*t); };
+function dLine(px,pz,pts,closed){ let d=1e9; for(let i=0;i+1<pts.length;i++) d=Math.min(d,dSeg(px,pz,pts[i],pts[i+1])); if(closed) d=Math.min(d,dSeg(px,pz,pts[pts.length-1],pts[0])); return d; }
+function inside(px,pz,pts){ let c=false; for(let i=0,j=pts.length-1;i<pts.length;j=i++){ const a=pts[i], b=pts[j]; if((a[1]>pz)!==(b[1]>pz)&&px<(b[0]-a[0])*(pz-a[1])/(b[1]-a[1])+a[0]) c=!c; } return c; }
+const hsh=(i,j)=>{ const v=Math.sin(i*127.1+j*311.7)*43758.5453; return v-Math.floor(v); };
+function vnoise(x,z){ const i=Math.floor(x), j=Math.floor(z), u=x-i, v=z-j, su=u*u*(3-2*u), sv=v*v*(3-2*v); return (hsh(i,j)*(1-su)+hsh(i+1,j)*su)*(1-sv)+(hsh(i,j+1)*(1-su)+hsh(i+1,j+1)*su)*sv; }
+function ridged(x,z){ let a=0,amp=0.5,f=1; for(let o=0;o<4;o++){ a+=amp*(1-Math.abs(2*vnoise(x*f,z*f)-1)); amp*=0.5; f*=2.1; } return a; }
+function finishShape(){ const kind=tool, pts=draft.slice(); draft=[]; if(pts.length<(kind==='lake'||kind==='mountain'?3:2)){ say('Not enough points for a '+kind+'.'); return; }
+  const closed=kind==='lake'||kind==='mountain', pad=kind==='mountain'?10:kind==='airfield'?340:320, xs=pts.map(p=>p[0]), zs=pts.map(p=>p[1]);
+  const c0=Math.max(1,Math.floor((Math.min(...xs)-pad)/cell)), c1=Math.min(n-2,Math.ceil((Math.max(...xs)+pad)/cell)), r0=Math.max(1,Math.floor((Math.min(...zs)-pad)/cell)), r1=Math.min(n-2,Math.ceil((Math.max(...zs)+pad)/cell));
+  const width=Math.max(12,Math.min(200,+$('rad').value)), tall=+$('str').value*5;
+  strokeStart(); const list=touched(r0,r1,c0,c1); list.forEach(keep);
+  if(kind==='lake'){ for(let r=r0;r<=r1;r++) for(let c=c0;c<=c1;c++){ const x=c*cell, z=r*cell, d=dLine(x,z,pts,true), i=r*n+c; H[i]=Math.min(H[i], inside(x,z,pts)?-Math.min(4,d*0.15):(d<300?d*0.36:1e9)); } }
+  else if(kind==='river'){ for(let r=r0;r<=r1;r++) for(let c=c0;c<=c1;c++){ const d=dLine(c*cell,r*cell,pts,false), i=r*n+c; if(d<300) H[i]=Math.min(H[i],-2.6+Math.max(0,d-width/2)*0.40); } }
+  else if(kind==='mountain'){ let far=1; const D=new Float32Array((r1-r0+1)*(c1-c0+1)); let o=0; for(let r=r0;r<=r1;r++) for(let c=c0;c<=c1;c++){ const x=c*cell, z=r*cell; D[o]=inside(x,z,pts)?dLine(x,z,pts,true):0; if(D[o]>far) far=D[o]; o++; }
+    o=0; const sc=1/Math.max(120,far*0.9); for(let r=r0;r<=r1;r++) for(let c=c0;c<=c1;c++){ const t=Math.min(1,D[o++]/(far*0.85)); if(t>0){ const pr=t*t*(3-2*t); H[r*n+c]+=tall*pr*(0.5+0.62*ridged(c*cell*sc+7.3,r*cell*sc+1.9)); } } }
+  else { const a=pts[0], b=pts[pts.length-1], hs=[]; for(let t=0;t<=1.0001;t+=0.05) hs.push(ground(a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t)); hs.sort((p,q)=>p-q); const level=Math.max(2.7,hs[hs.length>>1]);
+    for(let r=r0;r<=r1;r++) for(let c=c0;c<=c1;c++){ const d=dSeg(c*cell,r*cell,a,b), i=r*n+c; if(d<=65) H[i]=level; else if(d<325){ const lim=(d-65)*0.40; H[i]=Math.max(level-lim,Math.min(level+lim,H[i])); } } }
+  list.forEach(fillChunk); stroke.isShape=true; shapes.push({type:kind,pts:pts.map(p=>[p[0],size-p[1]]),width,height:tall}); strokeEnd(); say(kind[0].toUpperCase()+kind.slice(1)+' added.'); }
+addEventListener('keydown',e=>{ if(e.key==='Enter'&&draft.length) finishShape(); if(e.key==='Escape'){ draft=[]; } });
+$('lock').onclick=async()=>{ const on=!$('lock').dataset.on; try{ const j=await (await fetch('/api/studio/lock?cls='+encodeURIComponent(cls)+'&on='+(on?1:0),{method:'POST'})).json(); if(j.error) say(j.error); else showLock(j.locked); }catch(e){ say('Could not change the lock: '+e); } };
+window.studioTest=(kind,pts,size,strength)=>{ if(size) $('rad').value=size; if(strength) $('str').value=strength; sliders(); tool=kind; draft=pts.map(p=>[p[0],size_m()-p[1]]); const before=H.slice(); finishShape(); let c=0,lo=0,hi=0; for(let i=0;i<H.length;i++){ const d=H[i]-before[i]; if(d!==0){ c++; if(d<lo) lo=d; if(d>hi) hi=d; } } tool='look'; return {changed:c,lowest:+lo.toFixed(1),highest:+hi.toFixed(1),shapes:shapes.length}; };
+const size_m=()=>size;
+let clearArmed=0; $('clear').onclick=async()=>{ if(Date.now()-clearArmed>6000){ clearArmed=Date.now(); $('clear').textContent='Click again to remove ALL sculpting and shapes'; setTimeout(()=>{ $('clear').textContent='Clear all sculpting'; },6000); return; }
+  try{ await fetch('/api/studio/lock?cls='+encodeURIComponent(cls)+'&clear=1',{method:'POST'}); dirty=false; location.reload(); }catch(e){ say('Could not clear: '+e); } };
+function showLock(on){ $('lock').dataset.on=on?'1':''; $('lock').classList.toggle('on',!!on); $('lock').textContent=on?'Roads and lots: LOCKED':'Roads and lots: free to change'; }
+const sliders=()=>{ $('rv').textContent=$('rad').value; $('sv').textContent=$('str').value; }; $('rad').oninput=sliders; $('str').oninput=sliders; sliders();
+$('undo').onclick=undo; $('water').onclick=()=>{ water.visible=!water.visible; };
+$('save').onclick=async()=>{ say('Saving…'); try{ const diff=new Float32Array(H.length); for(let i=0;i<H.length;i++) diff[i]=H[i]-H0[i];
+    const r=await fetch('/api/studio/save?cls='+encodeURIComponent(cls),{method:'POST',body:diff.buffer}); const j=await r.json(); if(!j.error) H0=H.slice();
+    if(j.error) say(j.error); else { await fetch('/api/studio/shapes?cls='+encodeURIComponent(cls),{method:'POST',body:JSON.stringify({shapes})});
+      await fetch('/api/studio/placed?cls='+encodeURIComponent(cls),{method:'POST',body:JSON.stringify({items:items.map(i=>({p:i.p,x:i.x,z:i.z,off:i.off,yaw:i.yaw,s:i.s}))})}); say(''); mark(false,new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})); } }catch(e){ say('Could not save: '+e); } };
+addEventListener('beforeunload',e=>{ if(dirty){ e.preventDefault(); e.returnValue=''; } });
+
+// ---- start
+(async()=>{ try{
+  const r=await fetch('/api/studio/heights?cls='+encodeURIComponent(cls)); if(!r.ok){ $('load').textContent=(await r.json()).error||'Could not load this map.'; return; }
+  const buf=await r.arrayBuffer(), dv=new DataView(buf); n=dv.getInt32(0,true); cell=dv.getFloat32(4,true); size=dv.getFloat32(8,true); H=new Float32Array(buf.slice(12,12+n*n*4)); const L=new Float32Array(buf.slice(12+n*n*4,12+n*n*8)); B=new Float32Array(n*n); for(let i=0;i<n*n;i++) B[i]=H[i]-(L.length?L[i]:0); H0=H.slice();
+  const tex=await new THREE.TextureLoader().loadAsync('/api/studio/picture?cls='+encodeURIComponent(cls)); tex.colorSpace=THREE.SRGBColorSpace; tex.anisotropy=8;
+  try{ const st=await (await fetch('/api/studio/shapes?cls='+encodeURIComponent(cls))).json(); shapes=st.shapes||[]; showLock(st.locked); stamp0=st.stamp||0; }catch(e){}
+  setInterval(async()=>{ try{ const st=await (await fetch('/api/studio/shapes?cls='+encodeURIComponent(cls))).json(); if(stamp0&&st.stamp&&Math.abs(st.stamp-stamp0)>1) $('stale').style.display='block'; }catch(e){} },15000);
+  try{ loadObjects(await (await fetch('/api/studio/objects?cls='+encodeURIComponent(cls))).arrayBuffer()); plan=await (await fetch('/api/studio/plan?cls='+encodeURIComponent(cls))).json(); }catch(e){}
+  build(tex); drawPlan();
+  try{ lib=(await (await fetch('/api/studio/library')).json()).models||[]; for(const m of lib) libBy.set(m[0].toLowerCase(),m); items=(await (await fetch('/api/studio/placed?cls='+encodeURIComponent(cls))).json()).items||[]; items.forEach(addMesh); count(); showList(); }catch(e){}
+  water.scale.set(size*4,size*4,1); water.position.set(size/2,0,size/2); scene.add(water);
+  cam.position.set(size*0.5,size*0.42,size*1.02); yaw=0; pitch=-0.62; $('load').remove();
+  let last=performance.now();
+  (function loop(now){ const dt=Math.min(0.1,(now-last)/1000); last=now; fly(dt); hit=pick(); if(painting&&hit&&tool!=='look'&&tool!=='place'&&tool!=='select'&&!SHAPES.includes(tool)) sculpt(dt); objFrame(); drawRing(); drawDraft(); trees(); pickLod(); renderer.render(scene,cam);
+    $('read').textContent=hit?('Position '+hit.x.toFixed(0)+' / '+(size-hit.z).toFixed(0)+'   Height '+ground(hit.x,hit.z).toFixed(1)+' m'+(ground(hit.x,hit.z)<0?'  (under water, '+(-ground(hit.x,hit.z)).toFixed(1)+' m deep)':'')+nearLot()):'Point at the land'; requestAnimationFrame(loop); })(last);
+}catch(e){ $('load').textContent='Studio could not start: '+e; } })();
+</script></body></html>

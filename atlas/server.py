@@ -1,0 +1,615 @@
+"""Local web app. Listens on this computer only."""
+import json
+import os
+import sys
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from . import pipeline, planner, build, assets, unpack, roles, harvest, painter
+from .locations import TYPES
+from . import appdirs as _dirs
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+APP_DIR = _dirs.DATA_DIR
+SETTINGS_PATH = os.path.join(APP_DIR, "settings.json")
+JOB = pipeline.Job()
+LOCK = threading.Lock()
+UPDATE = {}          # filled by check_update(): version and download page of a newer release, if there is one
+
+
+def _vnum(v):
+    out = []
+    for part in str(v).lstrip("vV").split("."):
+        digits = "".join(ch for ch in part if ch.isdigit())
+        out.append(int(digits) if digits else 0)
+    return tuple(out)
+
+
+def check_update():
+    """Ask GitHub once whether a newer Atlas has been released. Silent when offline. Sends nothing about the user."""
+    import urllib.request
+    try:
+        req = urllib.request.Request(f"https://api.github.com/repos/{_dirs.UPDATE_REPO}/releases/latest",
+                                     headers={"User-Agent": "DownBadAtlas/" + pipeline.VERSION, "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            rel = json.loads(r.read().decode())
+        tag = str(rel.get("tag_name") or "")
+        if tag and _vnum(tag) > _vnum(pipeline.VERSION):
+            UPDATE.update(version=tag.lstrip("vV"), url=str(rel.get("html_url") or f"https://github.com/{_dirs.UPDATE_REPO}/releases/latest"))
+    except Exception:
+        pass
+
+
+def load_settings():
+    try:
+        with open(SETTINGS_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(s):
+    with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
+        json.dump(s, f, indent=1)
+
+
+def library_summary():
+    lib = assets.load(APP_DIR)
+    if not lib:
+        return dict(scanned=False)
+    total = len(lib.get("models", []))
+    return dict(scanned=True, when=lib.get("scanned"), total=total, sized=total - lib.get("unsized", 0),
+                counts=lib.get("counts", {}), calibrated=bool(lib.get("rule")))
+
+
+def run_scan(settings, job):
+    job.running, job.error, job.result, job.progress = True, None, None, 0.01
+    try:
+        _, paths = build.check_setup(settings)
+        folders = [f.strip() for f in (settings.get("asset_folders") or "").replace(";", "\n").split("\n") if f.strip()]
+        missing = [f for f in folders if not os.path.isdir(f)]
+        for f in missing:
+            job.log(f"WARNING: asset folder not found: {f}")
+        assets.scan(paths["work_drive"], folders, job.log, lambda f: setattr(job, "progress", f),
+                    os.path.join(APP_DIR, "library"))
+        job.result = dict(scan=True)
+    except Exception as e:
+        job.error = str(e)
+        job.log("STOPPED: " + str(e))
+    finally:
+        job.running = False
+
+
+def installed_mods(settings):
+    _, paths = build.check_setup(settings)
+    return unpack.installed_mods(paths.get("game") or "")
+
+
+def mods_summary(settings):
+    """Mods in the library, what Atlas will place from each, and whether each is switched on."""
+    lib = assets.load(APP_DIR)
+    if not lib:
+        return []
+    rl = roles.load(os.path.join(APP_DIR, "library"), lib)
+    off = {o.lower() for o in settings.get("mods_off", ["DownbadServer"])}
+    out = roles.summary(lib, rl)
+    for m in out:
+        m["on"] = m["name"].lower() not in off
+    return out
+
+
+def run_unpack(path, everything, settings, job):
+    job.running, job.error, job.result, job.progress = True, None, None, 0.01
+    try:
+        _, paths = build.check_setup(settings)
+        if not os.path.isdir(paths["work_drive"]):
+            raise RuntimeError("The work drive is not mounted. Open DayZ Tools first.")
+        r = unpack.unpack(path, paths["work_drive"], everything, job.log, lambda f: setattr(job, "progress", 0.5 * f))
+        s = load_settings()
+        have = [f.strip() for f in (s.get("asset_folders") or "").replace(";", "\n").split("\n") if f.strip()]
+        for f in r["folders"]:
+            if f.lower() not in [h.lower() for h in have]:
+                have.append(f)
+        s["asset_folders"] = "\n".join(have)
+        save_settings(s)
+        job.log("Rescanning the asset library...")
+        assets.scan(paths["work_drive"], have, job.log, lambda f: setattr(job, "progress", 0.5 + 0.5 * f),
+                    os.path.join(APP_DIR, "library"))
+        job.result = dict(unpack=r)
+    except Exception as e:
+        job.error = str(e)
+        job.log("STOPPED: " + str(e))
+    finally:
+        job.running = False
+
+
+def run_harvest(extra, settings, job):
+    job.running, job.error, job.result, job.progress = True, None, None, 0.01
+    try:
+        _, paths = build.check_setup(settings)
+        lib = assets.load(APP_DIR)
+        if not lib:
+            raise RuntimeError("Scan assets first.")
+        if extra and extra.lower().endswith((".dze", ".json")):
+            r = harvest.import_edit(extra, os.path.join(APP_DIR, "library"), lib, job.log)
+            job.log(f"Done. {r['places']} places are now in the library.")
+            job.result = dict(harvest=r["places"])
+            return
+        if extra and os.path.isdir(extra) and not unpack.find_pbos(extra):
+            n = 0
+            for dp, _, files in os.walk(extra):  # a folder of editor files
+                for fn in sorted(files):
+                    if fn.lower().endswith((".dze", ".json")):
+                        try:
+                            n = harvest.import_edit(os.path.join(dp, fn), os.path.join(APP_DIR, "library"), lib, job.log)["places"]
+                        except RuntimeError as e:
+                            job.log(f"{fn}: skipped ({e})")
+            if not n:
+                raise RuntimeError("No usable editor files were found in that folder.")
+            job.log(f"Done. {n} places are now in the library.")
+            job.result = dict(harvest=n)
+            return
+        if extra and not extra.lower().endswith(".wrp"):
+            # a mod folder or a .pbo: take the world file out of it first
+            worlds = unpack.extract_worlds(extra, os.path.join(APP_DIR, "cache", "worlds"), job.log)
+            if not worlds:
+                raise RuntimeError("No world file was found in that mod. It may not be a map, or its files may be protected.")
+        else:
+            worlds = [extra] if extra else harvest.find_worlds(paths["work_drive"])
+        if not worlds:
+            raise RuntimeError("No packed world files were found under " + os.path.join(paths["work_drive"], "DZ", "worlds") + ". Paste the path of a .wrp file instead.")
+        job.log("Learning from: " + ", ".join(os.path.basename(w) for w in worlds))
+        r = harvest.harvest(worlds, os.path.join(APP_DIR, "library"), lib, job.log, lambda f: setattr(job, "progress", f))
+        job.log(f"Done. {r['places']} places are now in the library.")
+        job.result = dict(harvest=r["places"])
+    except Exception as e:
+        job.error = str(e)
+        job.log("STOPPED: " + str(e))
+    finally:
+        job.running = False
+
+
+def places_summary():
+    out = {}
+    for p in pipeline.real_places():
+        k = p["kind"] if "ground" in p else "OUT OF DATE: press Learn again"
+        out[k] = out.get(k, 0) + 1
+    return out
+
+
+def public_settings(s):
+    key = s.get("api_key") or ""
+    return dict(has_key=bool(key), key_hint=("..." + key[-4:]) if len(key) > 8 else "",
+                model=s.get("model") or "claude-sonnet-5-5",
+                output_dir=s.get("output_dir") or os.path.join(APP_DIR, "output"),
+                mod_share=int(s.get("mod_share", 50)), mod_trees=bool(s.get("mod_trees")),
+                bundle_mods=bool(s.get("bundle_mods", not _dirs.FROZEN)), author=s.get("author") or "",
+                asset_folders=s.get("asset_folders") or "", work_drive=s.get("work_drive") or "P:\\", tools_dir=s.get("tools_dir") or "", game_dir=s.get("game_dir") or "")
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, obj, code=200, ctype="application/json", cache=False):
+        body = obj if isinstance(obj, bytes) else json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "max-age=3600" if cache else "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(n).decode() or "{}") if n else {}
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path in ("/", "/index.html"):
+            with open(os.path.join(HERE, "ui", "index.html"), "rb") as f:
+                return self._send(f.read(), ctype="text/html; charset=utf-8")
+        if path in ("/studio", "/ui/three.module.min.js"):
+            name = "studio.html" if path == "/studio" else "three.module.min.js"
+            with open(os.path.join(HERE, "ui", name), "rb") as f:
+                return self._send(f.read(), ctype="text/html; charset=utf-8" if path == "/studio" else "text/javascript", cache=path != "/studio")
+        if path in ("/api/studio/library", "/api/studio/placed"):
+            from urllib.parse import parse_qs, urlparse
+            from . import assets, edits, painter
+            if path.endswith("library"):
+                lib = assets.load(APP_DIR) or {}
+                rows = [[m["p"], m.get("cat") or "other"] + [round(float(v), 2) for v in list(m["min"]) + list(m["max"])]
+                        for m in lib.get("models") or [] if m.get("min") and m.get("max")]
+                return self._send(dict(models=rows), cache=True)
+            return self._send(dict(items=edits.placed(painter._cls(parse_qs(urlparse(self.path).query).get("cls", [""])[0]))))
+        if path in ("/api/studio/objects", "/api/studio/plan"):
+            from urllib.parse import parse_qs, urlparse
+            from . import studio
+            cls_ = parse_qs(urlparse(self.path).query).get("cls", [""])[0]
+            if path.endswith("objects"):
+                return self._send(studio.objects_bytes(load_settings(), cls_), ctype="application/octet-stream")
+            return self._send(studio.plan_last(cls_))
+        if path == "/api/studio/shapes":
+            from urllib.parse import parse_qs, urlparse
+            from . import studio
+            cls_ = parse_qs(urlparse(self.path).query).get("cls", [""])[0]
+            return self._send(dict(studio.state(cls_), stamp=studio.stamp(load_settings(), cls_)))
+        if path in ("/api/studio/heights", "/api/studio/picture"):
+            from urllib.parse import parse_qs, urlparse
+            from . import studio
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            try:
+                if path.endswith("heights"):
+                    return self._send(studio.heights_bytes(load_settings(), q.get("cls")), ctype="application/octet-stream")
+                return self._send(studio.picture_bytes(load_settings(), q.get("cls")), ctype="image/jpeg")
+            except (OSError, ValueError) as e:
+                return self._send(dict(error=str(e)), 400)
+        if path == "/api/ping":
+            return self._send(dict(atlas=True, version=pipeline.VERSION))
+        if path == "/api/status":
+            s = load_settings()
+            rows, paths = build.check_setup(s)
+            bad = _dirs.ensure()
+            if bad:
+                rows = [(False, bad)] + rows
+            return self._send(dict(version=pipeline.VERSION, windows=sys.platform == "win32",
+                                   installed=_dirs.FROZEN, admin=_dirs.is_admin(), data_dir=APP_DIR,
+                                   update=dict(UPDATE) or None,
+                                   checks=[dict(ok=ok, text=t) for ok, t in rows], settings=public_settings(s),
+                                   library=library_summary(), mod_assets=mods_summary(s), places=places_summary(),
+                                   types={k: dict(label=v["label"]) for k, v in TYPES.items()},
+                                   default_spec=pipeline.default_spec()))
+        if path == "/api/projects":
+            return self._send(dict(projects=pipeline.saved_projects(load_settings())))
+        if path == "/api/mods":
+            return self._send(dict(mods=installed_mods(load_settings())))
+        if path in ("/api/paint", "/api/tile"):
+            from urllib.parse import parse_qs, urlparse
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            try:
+                if path == "/api/tile":
+                    cover = q.get("layer") == "cover"
+                    return self._send(painter.tile_bytes(load_settings(), q.get("cls"), q.get("z"), q.get("x"), q.get("y"), cover),
+                                      ctype="image/png" if cover else "image/jpeg", cache=True)
+                st = load_settings()
+                info, state = painter.prepare(st, q.get("cls"))
+                out = dict(tiles=info, preparing=state)
+                if info:
+                    out.update(painter.load(st, q.get("cls")))
+                return self._send(out)
+            except (OSError, ValueError) as e:
+                return self._send(dict(error=str(e)), 400)
+        if path == "/api/job":
+            since = 0
+            if "since=" in self.path:
+                try:
+                    since = int(self.path.split("since=")[1].split("&")[0])
+                except ValueError:
+                    pass
+            return self._send(JOB.state(since))
+        self._send(dict(error="not found"), 404)
+
+    def do_POST(self):
+        if self.headers.get("Host", "").split(":")[0] not in ("127.0.0.1", "localhost"):
+            return self._send(dict(error="forbidden"), 403)
+        if self.path.startswith("/api/studio/placed"):
+            from urllib.parse import parse_qs, urlparse
+            from . import edits, painter
+            try:
+                cls = painter._cls(parse_qs(urlparse(self.path).query).get("cls", [""])[0])
+                return self._send(dict(ok=True, saved=edits.save_placed(cls, self._body().get("items"))))
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                return self._send(dict(error=str(e)), 400)
+        if self.path.startswith("/api/studio/shapes") or self.path.startswith("/api/studio/lock"):
+            from urllib.parse import parse_qs, urlparse
+            from . import studio
+            try:
+                q = parse_qs(urlparse(self.path).query)
+                cls = q.get("cls", [""])[0]
+                if self.path.startswith("/api/studio/lock") and q.get("clear", ["0"])[0] == "1":
+                    return self._send(studio.clear(cls))
+                if self.path.startswith("/api/studio/lock"):
+                    return self._send(studio.set_lock(cls, q.get("on", ["0"])[0] == "1"))
+                return self._send(studio.save_shapes(cls, self._body().get("shapes")))
+            except (OSError, ValueError) as e:
+                return self._send(dict(error=str(e)), 400)
+        if self.path.startswith("/api/studio/save"):
+            from urllib.parse import parse_qs, urlparse
+            from . import studio
+            try:
+                cls = parse_qs(urlparse(self.path).query).get("cls", [""])[0]
+                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                return self._send(studio.save(load_settings(), cls, raw))
+            except (OSError, ValueError) as e:
+                return self._send(dict(error=str(e)), 400)
+        try:
+            data = self._body()
+            path = self.path
+            if path == "/api/plan":
+                spec, notes = planner.make_plan(str(data.get("prompt") or ""), load_settings(),
+                                                pipeline.clean_spec(data.get("spec") or {}))
+                return self._send(dict(spec=pipeline.clean_spec(spec), notes=notes))
+            if path == "/api/option":
+                with LOCK:
+                    return self._send(pipeline.option(data.get("spec") or {}, int(data.get("seed") or 1),
+                                                      int(data.get("px") or 640)))
+            if path == "/api/build":
+                if JOB.running:
+                    return self._send(dict(error="A build is already running."), 409)
+                JOB.lines = []
+                threading.Thread(target=pipeline.run_build, args=(data.get("spec") or {}, load_settings(), JOB), daemon=True).start()
+                return self._send(dict(started=True))
+            if path == "/api/rebuild":
+                if JOB.running:
+                    return self._send(dict(error="A build is already running."), 409)
+                st = load_settings()
+                sp = pipeline.saved_spec(st, str(data.get("cls") or ""), data.get("ground"))
+                JOB.lines = []
+                threading.Thread(target=pipeline.run_build, args=(sp, st, JOB), daemon=True).start()
+                return self._send(dict(started=True))
+            if path == "/api/paint":
+                n = painter.save(data.get("cls"), data.get("marks"))
+                return self._send(dict(saved=n))
+            if path == "/api/mapimage":
+                files = pipeline.map_image(load_settings(), data.get("cls"))
+                if hasattr(os, "startfile"):
+                    os.startfile(os.path.dirname(files[0]))  # noqa: the app's own output folder
+                return self._send(dict(files=files))
+            if path == "/api/rename":
+                if JOB.running:
+                    return self._send(dict(error="Wait for the running build to finish first."), 409)
+                JOB.lines, JOB.error, JOB.result, JOB.running = [], None, None, True
+                threading.Thread(target=pipeline.rename_project, args=(load_settings(), str(data.get("cls") or ""),
+                                                                      str(data.get("name") or ""), JOB), daemon=True).start()
+                return self._send(dict(started=True))
+            if path == "/api/remove":
+                if JOB.running:
+                    return self._send(dict(error="Wait for the running build to finish first."), 409)
+                return self._send(dict(removed=pipeline.remove_project(load_settings(), data.get("cls"))))
+            if path == "/api/scan":
+                if JOB.running:
+                    return self._send(dict(error="Something is already running."), 409)
+                JOB.lines = []
+                threading.Thread(target=run_scan, args=(load_settings(), JOB), daemon=True).start()
+                return self._send(dict(started=True))
+            if path == "/api/harvest":
+                if JOB.running:
+                    return self._send(dict(error="Something is already running."), 409)
+                JOB.lines = []
+                threading.Thread(target=run_harvest, args=(str(data.get("path") or "").strip().strip('"'), load_settings(), JOB), daemon=True).start()
+                return self._send(dict(started=True))
+            if path == "/api/unpack":
+                if JOB.running:
+                    return self._send(dict(error="Something is already running."), 409)
+                target = str(data.get("path") or "").strip().strip('"')
+                if not target or not os.path.exists(target):
+                    return self._send(dict(error="That path does not exist."), 400)
+                JOB.lines = []
+                threading.Thread(target=run_unpack, args=(target, bool(data.get("everything")), load_settings(), JOB), daemon=True).start()
+                return self._send(dict(started=True))
+            if path == "/api/quit":
+                if JOB.running and not data.get("force"):
+                    return self._send(dict(error="A build is still running. Wait for it to finish, or quit anyway and lose it."), 409)
+                threading.Timer(0.4, lambda: os._exit(0)).start()
+                return self._send(dict(ok=True))
+            if path == "/api/openfolder":
+                target = {"data": APP_DIR, "output": load_settings().get("output_dir") or os.path.join(APP_DIR, "output")}.get(data.get("what"))
+                if target and os.path.isdir(target) and hasattr(os, "startfile"):
+                    os.startfile(target)  # noqa: the app's own folders
+                    return self._send(dict(ok=True))
+                return self._send(dict(error="That folder does not exist yet."), 400)
+            if path == "/api/settings":
+                s = load_settings()
+                if "bundle_mods" in data:
+                    s["bundle_mods"] = bool(data["bundle_mods"])
+                if "author" in data:
+                    s["author"] = str(data["author"]).strip()[:60]
+                for k in ("model", "output_dir", "work_drive", "tools_dir", "game_dir", "asset_folders"):
+                    if k == "asset_folders" and k in data:
+                        s[k] = str(data[k]); continue
+                    if k in data:
+                        s[k] = str(data[k]).strip()
+                if "mods_off" in data:
+                    s["mods_off"] = [str(x) for x in data["mods_off"]][:200]
+                if "mod_share" in data:
+                    s["mod_share"] = max(0, min(100, int(data["mod_share"])))
+                if "mod_trees" in data:
+                    s["mod_trees"] = bool(data["mod_trees"])
+                if data.get("api_key"):
+                    s["api_key"] = str(data["api_key"]).strip()
+                if data.get("clear_key"):
+                    s.pop("api_key", None)
+                save_settings(s)
+                return self._send(dict(settings=public_settings(s)))
+            if path == "/api/open":
+                r = JOB.result or {}
+                if data.get("what") == "play":
+                    st = load_settings()
+                    out_dir = st.get("output_dir") or os.path.join(APP_DIR, "output")
+                    r = dict(r, play=os.path.join(out_dir, "Play-" + os.path.basename(str(data.get("cls") or "")) + ".bat"))
+                if data.get("what") == "roles":
+                    r = dict(r, roles=os.path.join(APP_DIR, "library", roles.SHEET))
+                target = {"roles": r.get("roles"), "play": r.get("play"), "launcher": r.get("launcher"), "output": r.get("output"), "project": r.get("project"),
+                          "log": r.get("log"), "locations": r.get("locations")}.get(data.get("what"))
+                if target and os.path.exists(target) and hasattr(os, "startfile"):
+                    os.startfile(target)  # noqa: only paths this app created
+                    return self._send(dict(ok=True))
+                return self._send(dict(error="Nothing to open yet."), 400)
+            self._send(dict(error="not found"), 404)
+        except Exception as e:
+            self._send(dict(error=str(e)), 500)
+
+
+def remote_loop():
+    """Lets a helper drive Atlas through files in the remote folder: drop command.json, read status.json.
+    Commands: {"do": "harvest"} | {"do": "build", "prompt": "...", "seed": 5, "spec": {...}} | {"do": "play"}."""
+    import time
+    d = os.path.join(APP_DIR, "remote")
+    os.makedirs(d, exist_ok=True)
+    cmd_path, st_path = os.path.join(d, "command.json"), os.path.join(d, "status.json")
+    note = ""
+    while True:
+        try:
+            if os.path.isfile(cmd_path) and not JOB.running:
+                with open(cmd_path, encoding="utf-8-sig") as f:
+                    cmd = json.load(f)
+                os.remove(cmd_path)
+                do = cmd.get("do")
+                note = f"ran {do} at {time.strftime('%H:%M:%S')}"
+                if do == "harvest":
+                    JOB.lines = []
+                    threading.Thread(target=run_harvest, args=(str(cmd.get("path") or ""), load_settings(), JOB), daemon=True).start()
+                elif do == "build":
+                    st = load_settings()
+                    base = pipeline.default_spec()
+                    base.update(cmd.get("spec") or {})
+                    spec, notes = planner.make_plan(str(cmd.get("prompt") or ""), st, pipeline.clean_spec(base))
+                    spec = pipeline.clean_spec(spec)
+                    for k in ("name", "size_m", "copy_real", "regenerate_locations"):
+                        if k in (cmd.get("spec") or {}):
+                            spec[k] = cmd["spec"][k]
+                    spec["seed"] = int(cmd.get("seed") or 1)
+                    spec["prompt"] = str(cmd.get("prompt") or "")
+                    spec = pipeline.clean_spec(spec)
+                    spec["regenerate_locations"] = True
+                    JOB.lines = [f"[remote] plan notes: {'; '.join(notes)}"]
+                    threading.Thread(target=pipeline.run_build, args=(spec, st, JOB), daemon=True).start()
+                elif do == "restart":
+                    # start a fresh copy of Atlas (so updated program files are loaded) and end this one
+                    import subprocess
+                    env = dict(os.environ, ATLAS_NO_BROWSER="1")
+                    # its own window on Windows: sharing the old window meant the new copy was closed along
+                    # with it when Atlas had been started from the .bat file
+                    flags = 0x00000010 if sys.platform == "win32" else 0   # CREATE_NEW_CONSOLE
+                    subprocess.Popen([sys.executable, "-m", "atlas"], cwd=APP_DIR, env=env, creationflags=flags)
+                    with open(st_path, "w", encoding="utf-8") as f:
+                        json.dump(dict(version=pipeline.VERSION, note="restarting", running=False, lines=[]), f)
+                    os._exit(0)
+                elif do == "mapimage":
+                    try:
+                        note = "map pictures: " + ", ".join(pipeline.map_image(load_settings(), cmd.get("cls")))
+                    except Exception as e:
+                        note = f"map picture failed: {e}"
+                elif do == "rebuild":
+                    st = load_settings()
+                    JOB.lines = []
+                    threading.Thread(target=pipeline.run_build, args=(pipeline.saved_spec(st, str(cmd.get("cls") or ""), cmd.get("ground")), st, JOB), daemon=True).start()
+                elif do == "play":
+                    r = JOB.result or {}
+                    if r.get("launcher") and hasattr(os, "startfile"):
+                        os.startfile(r["launcher"])  # noqa: a launcher this app wrote
+                    else:
+                        note = "play: nothing built yet"
+        except Exception as e:
+            note = f"remote error: {e}"
+        try:
+            with open(st_path, "w", encoding="utf-8") as f:
+                json.dump(dict(version=pipeline.VERSION, time=time.strftime("%H:%M:%S"), note=note, running=JOB.running,
+                               progress=round(JOB.progress, 3), error=JOB.error, result=JOB.result,
+                               places=places_summary(), lines=JOB.lines[-25:]), f, indent=1)
+        except OSError:
+            pass
+        time.sleep(2)
+
+
+def _start_log():
+    """The installed program has no console window: keep what it would have printed in a log file instead."""
+    try:
+        os.makedirs(APP_DIR, exist_ok=True)
+        path = os.path.join(APP_DIR, "atlas_log.txt")
+        if os.path.isfile(path) and os.path.getsize(path) > 2_000_000:
+            os.replace(path, path + ".old")
+        f = open(path, "a", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stderr = f
+        import time
+        print(f"\n--- Atlas {pipeline.VERSION} started {time.strftime('%Y-%m-%d %H:%M:%S')} ---")
+    except OSError:
+        pass
+
+
+def _message(text):
+    """A plain Windows message box, for problems that stop Atlas before its screen can open."""
+    if sys.platform == "win32" and _dirs.FROZEN:
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, text, "DownBad Atlas", 0x30)
+        except Exception:
+            pass
+
+
+def _find_running(port):
+    import urllib.request
+    for p in range(port, port + 10):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{p}/api/ping", timeout=0.6) as r:
+                if json.loads(r.read().decode()).get("atlas"):
+                    return f"http://127.0.0.1:{p}/"
+        except Exception:
+            continue
+    return None
+
+
+def _open(url):
+    """Show Atlas in its own window when Edge or Chrome is installed (no address bar or tabs), else in the default browser."""
+    if sys.platform == "win32" and _dirs.FROZEN:
+        import subprocess
+        roots = [os.environ.get(k) for k in ("ProgramFiles(x86)", "ProgramFiles", "LocalAppData")]
+        for rel in (r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"):
+            for root in roots:
+                exe = os.path.join(root, rel) if root else ""
+                if exe and os.path.isfile(exe):
+                    try:
+                        subprocess.Popen([exe, f"--app={url}", "--window-size=1500,950"])
+                        return
+                    except OSError:
+                        pass
+    webbrowser.open(url)
+
+
+def main(port=8765, open_browser=True):
+    frozen = _dirs.FROZEN
+    if frozen:
+        _start_log()
+    if os.environ.get("ATLAS_NO_BROWSER") or "--wait" in sys.argv:
+        import time
+        time.sleep(2.5)  # restarted: give the old copy a moment to let go of the port
+    bad = _dirs.ensure()
+    if bad:
+        print(bad)
+        _message(bad + "\n\nPut the path of a folder you can write to in a file called data_folder.txt next to DownBadAtlas.exe.")
+        if frozen:
+            return
+    if frozen:
+        # one copy at a time: if Atlas is already running, show that one instead of starting another
+        running = _find_running(port)
+        if running:
+            _open(running)
+            return
+    elif os.path.isdir(os.path.join(APP_DIR, "remote")):
+        # file-driven helper control, only for a copy run from source that already has a remote folder
+        threading.Thread(target=remote_loop, daemon=True).start()
+    srv = None
+    for p in range(port, port + 10):
+        try:
+            srv = ThreadingHTTPServer(("127.0.0.1", p), Handler)
+            break
+        except OSError:
+            continue
+    if srv is None:
+        print("Could not open a local port. Close other copies of Atlas and try again.")
+        _message("Atlas could not start: ports 8765 to 8774 on this PC are all in use by other programs.")
+        return
+    if os.environ.get("ATLAS_NO_BROWSER"):
+        open_browser = False
+    url = f"http://127.0.0.1:{srv.server_address[1]}/"
+    print(f"DownBad Atlas {pipeline.VERSION} is running at {url}\n"
+          + ("Use the Quit button in Atlas to close it." if frozen else "Leave this window open while you use it. Close it to quit."))
+    print(f"Data folder: {APP_DIR}")
+    if frozen:
+        threading.Thread(target=check_update, daemon=True).start()
+    if open_browser:
+        threading.Timer(0.6, lambda: _open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass

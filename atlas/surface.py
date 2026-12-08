@@ -1,0 +1,619 @@
+"""Ground textures (surface classes) and the satellite image, rendered from the heightmap."""
+import math
+import os
+import numpy as np
+from PIL import Image, ImageDraw
+from .noise import fbm, slope_deg, upsample_band, smoothstep
+from . import appdirs as _dirs
+
+# Order matters: index 0 is the base layer. Names are vanilla DayZ surfaces in DZ\surfaces\data\terrain.
+LAYERS = ["cp_gravel", "cp_dirt", "cp_grass", "cp_grass_tall", "cp_conifer_common1", "cp_rock", "cp_concrete1"]
+GRAVEL, DIRT, GRASS, TALL, FOREST, ROCK, CONCRETE = range(7)
+COLORS = np.array([
+    (128, 118, 92),   # gravel / beach
+    (84, 70, 50),     # dirt
+    (62, 78, 40),     # grass
+    (84, 88, 46),     # tall grass
+    (38, 54, 30),     # forest floor
+    (84, 80, 72),     # rock
+    (96, 96, 94),     # concrete
+], dtype=np.float32)
+# Ground sets. Each one names the game texture used for every kind of ground and the colour that ground has in
+# the satellite picture (which is what you see from a distance). All textures are stock DayZ ones.
+GROUNDS = {
+    "chernarus": dict(layers=list(LAYERS), colors=COLORS.copy(), beach=1.6, water=((134, 146, 118), (30, 50, 66))),
+    "tropical": dict(
+        # grass is Livonia's (greener, lusher plants on it than the Chernarus grass); the rest is Chernarus stock
+        # beaches are Nasdara's sand (stock game data, kept in surfaces_takistan)
+        layers=["nasdara_sand", "cp_dirt", "en_grass1", "en_grass2", "cp_broadleaf_dense1", "cp_rock", "cp_concrete1"],
+        colors=np.array([(222, 206, 164),   # pale beach sand
+                         (112, 84, 56),     # red-brown soil
+                         (64, 92, 38),      # grass, kept close to the colour of the grass plants themselves
+                         (82, 100, 44),     # tall grass
+                         (38, 56, 32),      # jungle floor, seen between the crowns
+                         (74, 72, 68),      # dark rock
+                         (96, 96, 94)], dtype=np.float32),
+        beach=3.4, water=((92, 176, 168), (18, 62, 96))),
+}
+GROUND = {"name": "chernarus", "beach": 1.6, "water": GROUNDS["chernarus"]["water"]}
+
+
+def ground_for(spec):
+    t = spec.get("terrain") or {}
+    g = t.get("ground")
+    if g not in GROUNDS:
+        g = "tropical" if t.get("biome") == "tropical" else "chernarus"
+    return g
+
+
+def jungle_floor(spec):
+    """True when the whole land is to be jungle floor (no grass areas, building sites included) with every road
+    route in sand. This is how tropical maps are painted unless the land settings say "mixed"."""
+    t = spec.get("terrain") or {}
+    f = t.get("floor")
+    if f in ("jungle", "mixed"):
+        return f == "jungle"
+    return ground_for(spec) == "tropical"
+
+
+def use_ground(spec):
+    """Switches the ground set in place, so every part of the build (painting, tiles, config) uses the same one."""
+    name = ground_for(spec)
+    g = GROUNDS[name]
+    LAYERS[:] = g["layers"]
+    COLORS[:] = g["colors"]
+    from . import ground as _ground
+    for i, info in _ground.active(name).items():   # your own textures take the place of the stock ones
+        LAYERS[i] = info["name"]
+        COLORS[i] = info["color"]
+    GROUND.update(name=name, beach=g["beach"], water=g["water"])
+    return name
+
+
+# when a 480 m tile has more than 4 surfaces, extras are swapped for the closest kept one
+FALLBACK = {GRAVEL: (DIRT, ROCK, GRASS), DIRT: (GRAVEL, GRASS, ROCK), GRASS: (TALL, FOREST, DIRT),
+            TALL: (GRASS, FOREST, DIRT), FOREST: (GRASS, TALL, DIRT), ROCK: (GRAVEL, DIRT, GRASS),
+            CONCRETE: (GRAVEL, DIRT, ROCK)}
+
+
+def _fields(h, spec):
+    n = h.shape[0]
+    cell = spec["size_m"] / n
+    seed = int(spec.get("seed", 1))
+    forest_pct = float(np.clip(spec.get("terrain", {}).get("forest_percent", 45), 0, 90)) / 100.0
+    slope = slope_deg(h, cell)
+    fnoise = fbm(n, beta=2.4, seed=seed + 51)
+    mnoise = fbm(n, beta=2.0, seed=seed + 67)
+    land = h > 1.5
+    thr = float(np.quantile(fnoise[land], 1.0 - forest_pct)) if land.any() and forest_pct > 0 else 2.0
+    forest = (fnoise - thr) * 6.0  # >0 inside forest
+    gy, gx = np.gradient(h, cell)
+    sun = np.array([-0.55, 0.55, 0.63])  # light from the north-west
+    nrm = np.dstack([-gx, gy, np.ones_like(h)])
+    nrm /= np.linalg.norm(nrm, axis=2, keepdims=True)
+    shade = np.clip((nrm * sun).sum(2), 0.2, 1.0).astype(np.float32)
+    return dict(h=h, slope=slope, forest=forest.astype(np.float32), meadow=mnoise, shade=shade)
+
+
+def _clear_field(n, cell, locs):
+    """0..1 field that is 1 inside a location's footprint (forest gets cleared there)."""
+    c = np.zeros((n, n), dtype=np.float32)
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    for l in locs:
+        if l.get("_foot") is not None:
+            y0, y1, x0, x1, w = l["_foot"]
+            c[y0:y1, x0:x1] = np.maximum(c[y0:y1, x0:x1], np.clip(w * 2.0, 0, 1))
+            continue
+        r = l["radius"] / cell
+        R = int(r * 1.7) + 3
+        x0, x1, y0, y1 = max(0, l["_gx"] - R), min(n, l["_gx"] + R + 1), max(0, l["_gy"] - R), min(n, l["_gy"] + R + 1)
+        dx, dy = xx[y0:y1, x0:x1] - l["_gx"], yy[y0:y1, x0:x1] - l["_gy"]
+        d = np.sqrt(dx ** 2 + dy ** 2)
+        if not l.get("strip"):
+            from .terrain import site_outline
+            d = d / site_outline(l, dx, dy)  # the clearing follows the site's uneven edge, not a circle
+        c[y0:y1, x0:x1] = np.maximum(c[y0:y1, x0:x1], 1.0 - smoothstep(r * 0.9, r * 1.15, d))
+    return c
+
+
+PAINTED_FOREST, PAINTED_CLUMPS = 254, 253   # marks in the forest picture: thick jungle / scattered clumps by hand
+
+
+def _paint_by_hand(sat, cls, dabs, size_m, px, forest=None):
+    """Ground painted in Architect or in the Atlas painter: each brush mark is a round patch of one ground type.
+    Later marks win. Trees and plants follow from the ground type, so cement, sand, dirt and rock come out bare.
+    Three marks are about trees instead: "trees" grows thick jungle, "clumps" scattered clumps, "clear" removes
+    the trees.
+
+    Painted ground must not show from the air as flat coloured discs, so (a) its colour is the colour that kind of
+    ground already has elsewhere on this map, with the light and shade of the land it is painted on kept, and
+    (b) the edge of natural ground wanders a little instead of following the round brush exactly."""
+    if not len(dabs):
+        return
+    kinds = dict(cement=(CONCRETE, (92.0, 92.0, 92.0)), sand=(GRAVEL, COLORS[GRAVEL]), dirt=(DIRT, COLORS[DIRT]),
+                 rock=(ROCK, COLORS[ROCK]), jungle=(TALL, COLORS[TALL]))
+    s = px / size_m
+    # what each kind of ground looks like on this map right now (after shading and detail), from a thin sample
+    step = max(1, px // 1024)
+    sc, ss = cls[::step, ::step], sat[::step, ::step].astype(np.float32)
+    mean = {}
+    for c in range(len(LAYERS)):
+        if c == GRAVEL:      # sand shares its number with the sea bed, so its average colour would come out blue
+            continue
+        k = sc == c
+        if int(k.sum()) > 200:
+            mean[c] = ss[k].mean(axis=0)
+    lum = lambda v: 0.30 * v[..., 0] + 0.59 * v[..., 1] + 0.11 * v[..., 2]
+
+    def tint(win_sat, old_cls, m, target, flat):
+        """Recolours the masked pixels as ground of kind `target`, keeping their own light and shade."""
+        if not m.any():
+            return
+        goal = mean.get(target)
+        if goal is None:
+            goal = np.asarray(flat, dtype=np.float32)
+        o = win_sat[m].astype(np.float32)
+        base = np.full(len(o), float(lum(goal)), dtype=np.float32)        # how bright this spot's old ground is on average
+        oc = old_cls[m]
+        for c, v in mean.items():
+            base[oc == c] = float(lum(v))
+        shade = np.clip(lum(o) / np.maximum(base, 1.0), 0.6, 1.45)[:, None]
+        win_sat[m] = np.clip(goal[None, :] * shade, 0, 255).astype(sat.dtype)
+
+    def disc(x, z, r, rough):
+        cx, cy, rp = x * s, (size_m - z) * s, max(0.75, r * s)
+        pad = rp * (1.15 if rough else 1.0)
+        x0, x1 = max(0, int(cx - pad)), min(px, int(cx + pad) + 2)
+        y0, y1 = max(0, int(cy - pad)), min(px, int(cy + pad) + 2)
+        if x0 >= x1 or y0 >= y1:
+            return None
+        yy, xx = np.ogrid[y0:y1, x0:x1]
+        d2 = (xx + 0.5 - cx) ** 2 + (yy + 0.5 - cy) ** 2
+        if not rough or rp < 4:
+            return x0, x1, y0, y1, d2 <= rp * rp
+        # the same wobble everywhere on the map, so marks that overlap still make one clean shape
+        wx, wy = xx / s, yy / s
+        n = 0.25 * (np.sin(wx * 0.11 + 1.3 * np.sin(wy * 0.07)) + np.sin(wy * 0.13 + 1.7 * np.sin(wx * 0.05))) \
+            + 0.12 * np.sin(wx * 0.37 + wy * 0.29)
+        return x0, x1, y0, y1, d2 <= (rp * (1.0 + 0.13 * n)) ** 2
+
+    for mark in dabs:
+        kind, x, z, r = mark[0], mark[1], mark[2], mark[3]
+        if kind not in kinds:
+            continue
+        c, col = kinds[kind]
+        got = disc(x, z, r, rough=kind != "cement")
+        if got is None:
+            continue
+        x0, x1, y0, y1, m = got
+        cw = cls[y0:y1, x0:x1]
+        tint(sat[y0:y1, x0:x1], cw.copy(), m & (cw != c), c, col)
+        cw[m] = c
+    if forest is None:
+        return
+    for mark in dabs:
+        kind, x, z, r = mark[0], mark[1], mark[2], mark[3]
+        if kind not in ("trees", "clumps", "clear"):
+            continue
+        got = disc(x, z, r, rough=True)
+        if got is None:
+            continue
+        x0, x1, y0, y1, m = got
+        cw = cls[y0:y1, x0:x1]
+        m = m & ((cw == GRASS) | (cw == TALL) | (cw == FOREST) | (cw == DIRT))
+        old = cw.copy()
+        if kind == "trees":      # thick jungle on fern floor
+            forest[y0:y1, x0:x1][m] = PAINTED_FOREST
+            tint(sat[y0:y1, x0:x1], old, m & (old != FOREST), FOREST, COLORS[FOREST])
+            cw[m] = FOREST
+        elif kind == "clumps":   # open floor with clumps of trees
+            forest[y0:y1, x0:x1][m] = PAINTED_CLUMPS
+            tint(sat[y0:y1, x0:x1], old, m & (old != TALL), TALL, COLORS[TALL])
+            cw[m] = TALL
+        else:                    # a clearing: the trees go, the floor turns to open grass
+            forest[y0:y1, x0:x1][m] = 0
+            tint(sat[y0:y1, x0:x1], old, m & (old == FOREST), TALL, COLORS[TALL])
+            cw[m & (cw == FOREST)] = TALL
+
+
+def _w2p(x, z, size_m, px):
+    s = px / size_m
+    return (x * s, (size_m - z) * s)
+
+
+def _paint_copied(sat, cls, locs, size_m, px):
+    """Ground under a copied place: bare, trodden earth around its buildings and along its fences, and
+    short grass (not meadow) through the rest of it, so it reads as lived-in ground instead of a field."""
+    try:
+        from . import pipeline
+        by_key = {(p["map"], p["x"], p["z"]): p for p in pipeline.real_places()}
+        lib = {m["p"]: m for m in (pipeline.assets.load(_dirs.DATA_DIR) or {}).get("models", [])}
+    except Exception:
+        return
+    mpp = size_m / px
+    yard = Image.new("L", (px, px), 0)
+    town = Image.new("L", (px, px), 0)
+    dy, dt = ImageDraw.Draw(yard), ImageDraw.Draw(town)
+    any_ = False
+    for l in locs:
+        pl = l.get("place")
+        place = by_key.get((pl.get("map"), pl.get("x"), pl.get("z"))) if pl else None
+        if not place:
+            continue
+        any_ = True
+        t = math.radians(float(pl.get("turn", 0.0)))
+        c, s_ = math.cos(t), math.sin(t)
+        for mi, dx, dz, yaw, scale, _r in place["objects"]:
+            path = place["models"][mi]
+            m = lib.get(path)
+            if m is None or "min" not in m or "\\roads\\" in path:
+                continue
+            w, d = (m["max"][0] - m["min"][0]) * scale, (m["max"][2] - m["min"][2]) * scale
+            x, z = l["x"] + dx * c + dz * s_, l["z"] - dx * s_ + dz * c
+            cx, cy = _w2p(x, z, size_m, px)
+            big = max(w, d)
+            if big >= 5:
+                r = (big / 2 + 3.5) / mpp
+                dy.ellipse([cx - r, cy - r, cx + r, cy + r], fill=255)
+                r2 = (big / 2 + 16) / mpp
+                dt.ellipse([cx - r2, cy - r2, cx + r2, cy + r2], fill=255)
+            elif big >= 1.5:
+                r = (big / 2 + 1.2) / mpp
+                dy.ellipse([cx - r, cy - r, cx + r, cy + r], fill=150)
+    if not any_:
+        return
+    from PIL import ImageFilter
+    k = max(1, int(round(2.5 / mpp)))
+    ya = np.asarray(yard.filter(ImageFilter.GaussianBlur(k)), dtype=np.float32) / 255.0
+    ta = np.asarray(town.filter(ImageFilter.GaussianBlur(k * 3)), dtype=np.float32) / 255.0
+    rng = np.random.default_rng(3)
+    grain = rng.random((256, 256)).astype(np.float32)
+    g = grain[np.ix_(np.arange(px) % 256, np.arange(px) % 256)]
+    land = (cls == GRASS) | (cls == TALL) | (cls == FOREST) | (cls == DIRT)
+    cls[land & (ta > 0.35) & (cls == TALL)] = GRASS
+    bare = land & (ya * (0.75 + 0.5 * g) > 0.5)
+    cls[bare] = DIRT
+    a = np.clip(ya * 0.7, 0, 0.7)[..., None] * land[..., None]
+    sat[...] = np.clip(sat * (1 - a) + np.array((92, 80, 60), np.float32) * a, 0, 255).astype(np.uint8)
+
+
+def _from_photo(photo, sat, cls, forest_out, h, clear, spec, px):
+    """Real-place maps: the ground colour comes from the satellite photo, and so do the forests and
+    the kind of ground (grass, dry grass, bare earth), so the map looks like the place."""
+    n = h.shape[0]
+    hres = np.asarray(Image.fromarray(h.astype(np.float32), "F").resize((px, px), Image.BILINEAR), dtype=np.float32)
+    cl = np.asarray(Image.fromarray(clear.astype(np.float32), "F").resize((px, px), Image.BILINEAR), dtype=np.float32)
+    p = photo.astype(np.float32)
+    r, g, b = p[..., 0], p[..., 1], p[..., 2]
+    v = (r + g + b) / 3.0
+    green = 2 * g - r - b
+    land = hres > 0.0
+    lv = v[land] if land.any() else v.ravel()
+    dark = float(np.percentile(lv, 45))
+    c = cls.copy()
+    keep = (c == ROCK) | (c == GRAVEL)
+    woods = land & (green > 6) & (v < dark) & ~keep
+    frac = float(woods[land].mean()) if land.any() else 0.0
+    if 0.02 < frac < 0.92:
+        c[land & ~keep] = GRASS
+        c[land & ~keep & (r > g * 1.02) & (v > dark)] = TALL          # dry, yellow-brown ground
+        c[land & ~keep & (np.abs(green) < 5) & (v > float(np.percentile(lv, 88)))] = DIRT  # pale bare ground and built-up areas
+        c[woods & (cl < 0.5)] = FOREST
+        forest_out = np.where(c == FOREST, 255, 0).astype(np.uint8)
+    # photos are hazier and brighter than the game's ground: pull them toward its range
+    q = (p - 14.0) * 0.86
+    lum = q.mean(axis=2, keepdims=True)
+    q = q * 0.9 + lum * 0.1
+    out = sat.copy()
+    out[land] = np.clip(q, 0, 255).astype(np.uint8)[land]
+    return out, c, forest_out
+
+
+def _enrich(sat, cls, locs, spec, size_m, px, natural=True):
+    """Breaks up the flat, uniform look: broad and fine brightness variation everywhere, and worn,
+    patchy ground (not a circle) where people live and work."""
+    from .noise import fbm
+    seed = int(spec.get("seed", 1))
+
+    def field(n, beta, k):
+        f = fbm(n, beta=beta, seed=seed + k)
+        f = (f - f.min()) / max(float(f.max() - f.min()), 1e-6)
+        return np.asarray(Image.fromarray((f * 255).astype(np.uint8)).resize((px, px), Image.BICUBIC), dtype=np.uint8)
+    big8, fine8 = field(256, 2.3, 301), field(min(1024, px), 1.5, 302)
+
+    class _F:  # reads a 0..1 float window from an 8-bit field, so the whole map is never held as floats
+        def __init__(self, a):
+            self.a = a
+
+        def __getitem__(self, k):
+            return self.a[k].astype(np.float32) / 255.0
+    big, fine = _F(big8), _F(fine8)
+    out = sat  # worked on in place, a band of rows at a time
+    def band(r0):
+        r1 = min(px, r0 + 1024)
+        b, f_ = big[r0:r1], fine[r0:r1]
+        o = sat[r0:r1].astype(np.float32)
+        if natural:
+            o *= (1.0 + 0.20 * (b - 0.5) + 0.12 * (f_ - 0.5))[..., None]
+            o[..., 0] *= 1.0 + 0.07 * (b - 0.5)  # drier, warmer patches
+            o[..., 2] *= 1.0 - 0.05 * (b - 0.5)
+            # painted colours read as cartoonish when saturated: mute them toward grey-olive like aerial photos
+            lum = o.mean(axis=2, keepdims=True)
+            keep = 0.7 if GROUND["name"] == "tropical" else 0.62  # the tropics keep more of their colour
+            o = (o * keep + lum * (1 - keep)) * (0.95 if keep > 0.65 else 0.93)
+        else:
+            o *= (1.0 + 0.08 * (f_ - 0.5))[..., None]  # a little grain so the enlarged photo is not glassy
+        sat[r0:r1] = np.clip(o, 0, 255).astype(np.uint8)
+    _in_bands(band, range(0, px, 1024), px)
+    mpp = size_m / px
+    worn = np.array((112, 104, 80), np.float32)
+    for l in locs:
+        if l["type"] == "airfield":
+            continue
+        cx, cy = _w2p(l["x"], l["z"], size_m, px)
+        r = l["radius"] / mpp
+        x0, x1, y0, y1 = int(max(0, cx - r - 2)), int(min(px, cx + r + 2)), int(max(0, cy - r - 2)), int(min(px, cy + r + 2))
+        if x1 <= x0 or y1 <= y0:
+            continue
+        wy, wx = np.mgrid[y0:y1, x0:x1]
+        d = np.hypot(wx - cx, wy - cy) / max(r, 1.0)
+        d = d * (0.7 + 0.75 * big[y0:y1, x0:x1]) + 0.25 * (fine[y0:y1, x0:x1] - 0.5)  # ragged edge, never a clean circle
+        fall = np.clip((1.0 - d) / 0.45, 0, 1)
+        blob = fall * (0.25 + 0.75 * big[y0:y1, x0:x1]) * (0.5 + fine[y0:y1, x0:x1])
+        strong = 0.6 if l["type"] in ("military_fob", "military_base", "industrial", "port") else 0.38
+        a = np.clip(blob * strong, 0, 0.6)[..., None]
+        land = (cls[y0:y1, x0:x1] == GRASS) | (cls[y0:y1, x0:x1] == TALL) | (cls[y0:y1, x0:x1] == DIRT)
+        a = a * land[..., None]
+        out[y0:y1, x0:x1] = np.clip(out[y0:y1, x0:x1] * (1 - a) + worn * a, 0, 255).astype(np.uint8)
+        patch = land & (blob > (0.5 if strong > 0.5 else 0.72))
+        c = cls[y0:y1, x0:x1]
+        c[patch] = DIRT
+    return out, cls
+
+
+def _in_bands(fn, starts, px):
+    """Runs fn(start) for every band of rows. Bands never touch the same rows, so on a big picture several
+    are worked on at once; the number is kept small because each one needs a fair amount of memory."""
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+    starts = list(starts)
+    workers = 1 if px < 3000 else max(1, min(4, os.cpu_count() or 2, len(starts)))
+    if workers == 1:
+        for s0 in starts:
+            fn(s0)
+        return
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        list(ex.map(fn, starts))
+
+
+def render(h, spec, locs, roads, px, log=print, want_classes=True, water_tint=False):
+    """Returns (sat uint8 [px,px,3], classes uint8 [px,px] or None, forest uint8 [px,px])."""
+    n = h.shape[0]
+    size_m = spec["size_m"]
+    cell = size_m / n
+    mpp = size_m / px  # metres per pixel
+    use_ground(spec)
+    beach = float(GROUND["beach"])   # how high above the sea the beach reaches, in metres
+    tropical = GROUND["name"] == "tropical"
+    f = _fields(h, spec)
+    clear = _clear_field(n, cell, locs)
+    from . import terrain as _terrain
+    from .noise import box_blur
+    if _terrain.LAST_CUT_MASK is not None and _terrain.LAST_CUT_MASK.shape == clear.shape:
+        clear = np.maximum(clear, box_blur(_terrain.LAST_CUT_MASK.astype(np.float32), 1) > 0.05)  # no trees in or on the lip of a cut
+    rng = np.random.default_rng(int(spec.get("seed", 1)) + 7)
+    grain = rng.random((512, 512)).astype(np.float32)
+    jit = fbm(512, beta=1.2, seed=int(spec.get("seed", 1)) + 3)
+
+    sat = np.empty((px, px, 3), dtype=np.uint8)
+    cls = np.empty((px, px), dtype=np.uint8)
+    forest_out = np.empty((px, px), dtype=np.uint8)
+    cols_u = (np.arange(px) + 0.5) * mpp / cell
+    B = 512
+    # The same slow-changing field the tree planter uses to decide where forest is thick and where it is thin.
+    # Thin forest is painted as open grass with trees standing on it, so sparsely wooded hills no longer show up
+    # as bare dark-green "forest floor" from a distance.
+    thin_field = None
+    if (spec.get("terrain") or {}).get("biome") in ("tropical", "dry", "mods"):
+        dn = fbm(256, beta=2.0, seed=int(spec.get("seed", 1)) + 91)
+        thin_field = ((dn - dn.min()) / max(float(dn.max() - dn.min()), 1e-6)).astype(np.float32)
+    thin_out = np.zeros((px, px), dtype=bool)
+    all_jungle = jungle_floor(spec)
+    wild = None
+    if spec.get("_wild"):
+        from . import layout as _layout
+        if _layout.FIELDS.get("density") is not None and _layout.FIELDS["density"].shape == h.shape:
+            wild = _layout.FIELDS
+    d_cols = np.clip(((np.arange(px) + 0.5) * mpp / size_m * 255).astype(int), 0, 255)
+
+    def band(y0):
+        y1 = min(px, y0 + B)
+        rows_v = (n - 1) - (size_m - (np.arange(y0, y1) + 0.5) * mpp) / cell
+        hh = upsample_band(f["h"], rows_v, cols_u)
+        sl = upsample_band(f["slope"], rows_v, cols_u)
+        fo = upsample_band(f["forest"], rows_v, cols_u)
+        me = upsample_band(f["meadow"], rows_v, cols_u)
+        sh = upsample_band(f["shade"], rows_v, cols_u)
+        cl = upsample_band(clear, rows_v, cols_u)
+        ty = np.arange(y0, y1) % 512
+        tx = np.arange(px) % 512
+        j = jit[np.ix_(ty, tx)] - 0.5
+        g = grain[np.ix_(ty, tx)] - 0.5
+
+        c = np.full(hh.shape, GRASS, dtype=np.uint8)
+        c[me + j * 0.5 > 0.68] = TALL
+        is_forest = (fo + j * 2.5 > 0) & (sl < 33) & (hh > beach + 0.9) & (cl < 0.5)
+        c[is_forest] = FOREST
+        if thin_field is not None:
+            d_rows = np.clip(((size_m - (np.arange(y0, y1) + 0.5) * mpp) / size_m * 255).astype(int), 0, 255)
+            # only the really sparse stretches (under about four trees in ten): fuller forest keeps its dark floor
+            thin = is_forest & (thin_field[np.ix_(d_rows, d_cols)] + j * 0.06 < 0.42)
+            c[thin & (me + j * 0.5 > 0.45)] = TALL
+            c[thin & (me + j * 0.5 <= 0.45)] = GRASS
+            thin_out[y0:y1] = thin
+        if all_jungle:
+            # One jungle floor over the whole land. Two kinds share the same ground texture: the open kind (fields,
+            # thin forest, building sites) grows tall wild grass, the kind under thick trees grows ferns.
+            dense = is_forest if thin_field is None else (is_forest & ~thin_out[y0:y1])
+            c[:] = TALL
+            c[dense] = FOREST
+        if wild is not None:
+            # the wild island: jungle wherever the plan has trees, thick floor under the thick parts, and rock
+            # showing through on the outcrops
+            dn_ = upsample_band(wild["density"], rows_v, cols_u)
+            is_forest = (dn_ + j * 0.10 > 0.06) & (hh > beach + 0.9)
+            c[:] = TALL
+            c[is_forest & (dn_ > 0.5)] = FOREST
+            if wild.get("grass") is not None:      # farmland and town ground: short grass and bare earth
+                c[(upsample_band(wild["grass"], rows_v, cols_u) + j * 0.35 > 0.5) & (hh > beach + 0.6)] = GRASS
+                c[(upsample_band(wild["dirt"], rows_v, cols_u) + j * 0.35 > 0.5) & (hh > beach + 0.6)] = DIRT
+        c[(sl + j * 12 > (34 if wild is not None else 44))] = ROCK       # cliffs and steep faces are bare rock
+        c[hh < beach + j * 1.6] = GRAVEL
+        cls[y0:y1] = c
+        forest_out[y0:y1] = np.where(is_forest, 255, 0) if wild is None else np.where(is_forest & (c != ROCK), np.clip(dn_ * 200.0, 1, 200), 0)
+
+        rgb = COLORS[c]
+        if wild is not None and wild.get("tone") is not None:
+            # the island's colour drifts: deep wet green in the valleys, lighter and yellower on the high open ground
+            tn = upsample_band(wild["tone"], rows_v, cols_u)[..., None]
+            rgb = rgb * (np.array([1.10, 1.04, 0.86], np.float32) * (1 - tn) + np.array([0.88, 0.98, 1.02], np.float32) * tn) * (hh > beach + 0.6)[..., None] \
+                + rgb * (hh <= beach + 0.6)[..., None]
+        # steep ground that is not bare rock still shows some stone through the grass
+        stony = np.clip((sl - 26.0) / 18.0, 0, 1)[..., None] * (c != ROCK)[..., None] * (hh > 2)[..., None]
+        rgb = rgb * (1 - 0.45 * stony) + COLORS[ROCK] * (0.45 * stony)
+        rgb = rgb * (0.82 + 0.36 * me[..., None]) * (0.5 + 0.62 * sh[..., None])
+        rgb += g[..., None] * 10.0
+        under = hh < 0.0
+        if under.any():
+            depth = np.clip(-hh / 45.0, 0, 1)[..., None]
+            shallow = np.array(GROUND["water"][0], dtype=np.float32)
+            deep = np.array(GROUND["water"][1], dtype=np.float32)
+            if water_tint and not tropical:
+                shallow, deep = np.array((74, 128, 150), dtype=np.float32), np.array((24, 52, 84), dtype=np.float32)
+            wcol = shallow * (1 - depth) + deep * depth + g[..., None] * 5.0
+            rgb = np.where(under[..., None], wcol, rgb)
+        sat[y0:y1] = np.clip(rgb, 0, 255).astype(np.uint8)
+
+    _in_bands(band, range(0, px, B), px)
+    _paint_copied(sat, cls, locs, size_m, px)
+    photo_used = False
+    if (spec.get("terrain") or {}).get("real"):
+        from . import real
+        photo = real.imagery(spec, px, log)
+        if photo is not None:
+            sat, cls, forest_out = _from_photo(photo, sat, cls, forest_out, h, clear, spec, px)
+            photo_used = True
+
+    # man-made paint: roads, pads, runway
+    sat_im = Image.fromarray(sat)
+    cls_im = Image.fromarray(cls)
+    ds, dc = ImageDraw.Draw(sat_im), ImageDraw.Draw(cls_im)
+
+    def disc(l, frac, color, klass):
+        x, y = _w2p(l["x"], l["z"], size_m, px)
+        r = l["radius"] * frac / mpp
+        ds.ellipse([x - r, y - r, x + r, y + r], fill=color)
+        dc.ellipse([x - r, y - r, x + r, y + r], fill=klass)
+
+    # (no painted discs under sites: they read as artificial circles from the air)
+
+    for c in spec.get("cuts") or []:   # bare gravel on the floor of every pit and tunnel cut
+        try:
+            if c.get("kind") == "pit" and c.get("a"):
+                x, y = _w2p(c["a"][0], c["a"][1], size_m, px)
+                r = float(c.get("radius", 40)) / mpp
+                ds.ellipse([x - r, y - r, x + r, y + r], fill=(96, 92, 86)); dc.ellipse([x - r, y - r, x + r, y + r], fill=GRAVEL)
+            elif c.get("a") and c.get("b"):
+                pa, pb = _w2p(c["a"][0], c["a"][1], size_m, px), _w2p(c["b"][0], c["b"][1], size_m, px)
+                w = max(1, int(round(float(c.get("width", 12)) / mpp)))
+                ds.line([pa, pb], fill=(96, 92, 86), width=w); dc.line([pa, pb], fill=GRAVEL, width=w)
+        except (TypeError, ValueError, IndexError):
+            pass
+    for r in roads:
+        if spec.get("land_only") and all_jungle and not spec.get("sand_tracks"):
+            break       # jungle maps: no sand tracks between places; roads are painted by hand where they are wanted
+        pts = [_w2p(x, z, size_m, px) for x, z in r["points"]]
+        land_only = bool(spec.get("land_only"))
+        wm = {"main": 11.0, "track": 5.0}.get(r["kind"], 8.0) if land_only else (8.0 if r["kind"] == "main" else 5.0)
+        w = max(1, int(round(wm / mpp)))
+        col = (86, 84, 80) if r["kind"] == "main" else (122, 106, 80)
+        if land_only:   # a gravel bed on main routes and bare earth on the rest; road pieces go on top by hand
+            col = (104, 100, 92) if r["kind"] == "main" else (112, 98, 76)
+        road_cls = (GRAVEL if r["kind"] == "main" else DIRT) if land_only else (CONCRETE if r["kind"] == "main" else DIRT)
+        if land_only and all_jungle:   # every route is a sand track, main or minor
+            road_cls = GRAVEL
+            col = tuple(int(v * (0.94 if r["kind"] == "main" else 0.88)) for v in COLORS[GRAVEL])
+        ds.line(pts, fill=col, width=w, joint="curve")
+        dc.line(pts, fill=road_cls, width=w, joint="curve")
+
+    for l in locs:
+        if l["type"] == "airfield" and "strip" in l:
+            a = math.radians(l["angle"])
+            ca, sa = math.cos(a), math.sin(a)
+
+            def rect(cx, cz, length, width):
+                pts = []
+                for sx, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                    ax, cr = sx * length / 2, sz * width / 2
+                    pts.append(_w2p(cx + ax * ca - cr * sa, cz + ax * sa + cr * ca, size_m, px))
+                return pts
+            L, W = l["strip"]["length"], l["strip"]["width"]
+            run = rect(l["x"], l["z"], L, 36)
+            off = W / 2 - 20
+            apron = rect(l["x"] - off * sa, l["z"] + off * ca, L * 0.45, 46)
+            for poly in (run, apron):
+                ds.polygon(poly, fill=(92, 92, 92)); dc.polygon(poly, fill=CONCRETE)
+            l["runway"] = dict(length=L, width=36)
+    sat = np.array(sat_im)
+    cls = np.array(cls_im)
+    sat, cls = _enrich(sat, cls, locs, spec, size_m, px, natural=not photo_used)
+    _paint_by_hand(sat, cls, spec.get("paint") or (), size_m, px, forest_out)
+    # trees grow on forest floor, and on the grass of thin forest; anything painted over since (roads, sites) is cleared
+    if all_jungle:   # the whole land is forest floor now, so the marks made before decide where trees stand
+        forest_out[(cls != FOREST) & (cls != TALL)] = 0
+        return sat, (cls if want_classes else None), forest_out
+    forest_out[(cls != FOREST) & ~(thin_out & ((cls == GRASS) | (cls == TALL)))] = 0
+    return sat, (cls if want_classes else None), forest_out
+
+
+def preview_image(h, spec, locs, roads, px=1024):
+    """A labelled picture of the map for the app."""
+    sat, _, _ = render(h, spec, locs, roads, px, want_classes=False, water_tint=True)
+    sat = np.clip(sat.astype(np.float32) * 1.3 + 6, 0, 255).astype(np.uint8)  # in-app picture only; the game brightens the real one itself
+    im = Image.fromarray(sat).convert("RGB")
+    d = ImageDraw.Draw(im)
+    size_m = spec["size_m"]
+    try:
+        from PIL import ImageFont
+        font = ImageFont.load_default(size=max(11, px // 52))
+    except Exception:
+        font = None
+    marks = {"city": (255, 255, 255), "town": (235, 235, 235), "village": (220, 220, 200),
+             "airfield": (255, 210, 60), "military_fob": (255, 90, 80), "military_base": (255, 90, 80),
+             "port": (90, 200, 255), "industrial": (255, 160, 60)}
+    for l in locs:
+        x, y = _w2p(l["x"], l["z"], size_m, px)
+        r = max(3, l["radius"] / (size_m / px))
+        col = marks.get(l["type"], (240, 200, 255))
+        if l.get("strip") or l.get("_foot") is not None or r < 5:
+            d.ellipse([x - r, y - r, x + r, y + r], outline=col, width=2)
+        else:
+            from .terrain import site_outline
+            a = np.linspace(0, 2 * np.pi, 49)
+            f = site_outline(l, np.cos(a), np.sin(a))
+            d.line([(x + r * f[i] * math.cos(a[i]), y + r * f[i] * math.sin(a[i])) for i in range(49)], fill=col, width=2)
+        d.text((x + r + 4, y - 8), l["name"], fill=col, font=font, stroke_width=2, stroke_fill=(0, 0, 0))
+    for c in spec.get("cuts") or []:
+        try:
+            if c.get("kind") == "pit" and c.get("a"):
+                x, y = _w2p(c["a"][0], c["a"][1], spec["size_m"], px)
+                r = float(c.get("radius", 40)) * px / spec["size_m"]
+                d.ellipse([x - r, y - r, x + r, y + r], outline=(255, 90, 220), width=2)
+                d.text((x + r + 4, y - 8), str(c.get("name") or "Pit"), fill=(255, 90, 220), font=font, stroke_width=2, stroke_fill=(0, 0, 0))
+            elif c.get("a") and c.get("b"):
+                pa, pb = _w2p(c["a"][0], c["a"][1], spec["size_m"], px), _w2p(c["b"][0], c["b"][1], spec["size_m"], px)
+                d.line([pa, pb], fill=(255, 90, 220), width=3)
+                d.text((pb[0] + 5, pb[1] - 8), str(c.get("name") or "Tunnel"), fill=(255, 90, 220), font=font, stroke_width=2, stroke_fill=(0, 0, 0))
+        except (TypeError, ValueError, IndexError):
+            pass
+    return im

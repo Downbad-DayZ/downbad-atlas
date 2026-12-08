@@ -1,0 +1,83 @@
+name: Build installer
+
+# Runs when a version tag like v0.98 is pushed (GitHub Desktop: create a tag, then Push),
+# or by hand from the Actions tab (Run workflow), which builds without publishing a release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install build tools
+        run: python -m pip install --upgrade pip numpy pillow pyinstaller
+
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path atlas/pipeline.py -Pattern '^VERSION = "(.+)"').Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Atlas version $v"
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$v") {
+            Write-Error "The tag is $env:GITHUB_REF_NAME but atlas/pipeline.py says VERSION = $v. Make them match (tag v$v)."
+            exit 1
+          }
+
+      - name: Build program folder
+        run: pyinstaller atlas.spec --noconfirm
+
+      - name: Start the built program and check it answers
+        shell: pwsh
+        run: |
+          $env:ATLAS_NO_BROWSER = "1"
+          $env:ATLAS_DATA_DIR = "$env:RUNNER_TEMP\atlasdata"
+          Start-Process -FilePath "dist\DownBadAtlas\DownBadAtlas.exe"
+          $ok = $false
+          foreach ($i in 1..30) {
+            Start-Sleep -Seconds 2
+            try {
+              $s = Invoke-RestMethod "http://127.0.0.1:8765/api/status" -TimeoutSec 5
+              if ($s.version -eq "${{ steps.ver.outputs.version }}" -and $s.installed) { $ok = $true; break }
+            } catch { }
+          }
+          if (Test-Path "$env:ATLAS_DATA_DIR\atlas_log.txt") { Get-Content "$env:ATLAS_DATA_DIR\atlas_log.txt" }
+          if (-not $ok) { Write-Error "The built program did not start."; exit 1 }
+          $page = Invoke-WebRequest "http://127.0.0.1:8765/" -UseBasicParsing
+          if ($page.Content -notmatch "Atlas") { Write-Error "The main screen did not load."; exit 1 }
+          $studio = Invoke-WebRequest "http://127.0.0.1:8765/studio" -UseBasicParsing
+          if ($studio.StatusCode -ne 200) { Write-Error "The 3D Studio screen did not load."; exit 1 }
+          Invoke-RestMethod "http://127.0.0.1:8765/api/quit" -Method Post -ContentType "application/json" -Body "{}" | Out-Null
+          Write-Host "Built program starts, serves its screens and quits."
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" installer\atlas.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DownBadAtlas-Setup
+          path: dist/DownBadAtlas-Setup.exe
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: DownBad Atlas ${{ steps.ver.outputs.version }}
+          files: dist/DownBadAtlas-Setup.exe
+          generate_release_notes: true

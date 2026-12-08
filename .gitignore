@@ -1,0 +1,20 @@
+# things Atlas writes while it runs (never publish these: settings.json can hold an API key)
+settings.json
+atlas_log.txt*
+/library/
+/cache/
+/output/
+/projects/
+/Edits/
+/Paint/
+/Terrain/
+/Textures/
+/mods_src/
+/remote/
+/retired/
+/packs/
+# build leftovers
+__pycache__/
+*.pyc
+/build/
+/dist/

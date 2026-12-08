@@ -1,0 +1,13 @@
+DownBad Atlas includes or uses the following:
+
+three.js (3D view) - Copyright 2010-2023 Three.js Authors - MIT License - https://threejs.org
+Python - Python Software Foundation License - https://www.python.org
+NumPy - BSD 3-Clause License - https://numpy.org
+Pillow - MIT-CMU License - https://python-pillow.org
+
+atlas/templates/cfgNavmesh.hpp (AI pathing parameters) comes from Bohemia Interactive's public DayZ-Samples
+terrain sample.
+
+"A real place" maps download elevation from the Mapzen/AWS Terrain Tiles open data set and imagery from
+Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data
+2016 & 2017). Credit the imagery source if you publish a map made this way.

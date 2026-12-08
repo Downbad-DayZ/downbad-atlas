@@ -1,0 +1,600 @@
+"""Heightmap generation. All rasters are north-up: row 0 is the north edge."""
+import math
+import numpy as np
+from .noise import fbm, smoothstep, blur, slope_deg
+
+STYLES = ("island", "coastal", "inland")
+
+
+def generate_heights(spec, log=print):
+    if (spec.get("terrain") or {}).get("real"):
+        from . import real
+        h = real.heights(spec, log)
+        cell = spec["size_m"] / spec["grid"]
+        return limit_slope(h, cell, 55.0)  # real ground keeps its real slopes; only impossible cliffs are trimmed
+    n = spec["grid"]
+    cell = spec["size_m"] / n
+    seed = int(spec.get("seed", 1))
+    t = spec.get("terrain", {})
+    style = t.get("style", "island")
+    land = float(np.clip(t.get("land_percent", 55), 10, 100)) / 100.0
+    relief = float(np.clip(t.get("max_height_m", 320), 40, 1500))
+    rugged = float(np.clip(t.get("ruggedness", 5), 0, 10)) / 10.0
+
+    base = fbm(n, beta=2.6 - 0.5 * rugged, seed=seed)
+    detail = fbm(n, beta=1.9, seed=seed + 11)
+    ridge = 1.0 - np.abs(fbm(n, beta=2.2, seed=seed + 23) * 2.0 - 1.0)
+    warp = fbm(n, beta=2.8, seed=seed + 37)
+
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    u = xx / (n - 1) * 2 - 1
+    v = yy / (n - 1) * 2 - 1
+    radial = np.sqrt(u * u + v * v) / 1.25
+    square = np.maximum(np.abs(u), np.abs(v))
+    edge = square  # 0 centre .. 1 border
+
+    shape = base * 0.72 + detail * 0.10 + ridge * base * (0.15 + 0.35 * rugged)
+    if style == "island":
+        fall = 0.55 * radial + 0.45 * square + (warp - 0.5) * 0.45
+        shape = shape - 0.95 * fall
+        border = smoothstep(0.86, 0.985, edge)
+    elif style == "coastal":
+        ang = (seed * 2.399963) % (2 * np.pi)  # which side the sea is on
+        side = (u * np.cos(ang) + v * np.sin(ang)) * 0.5 + 0.5
+        shape = shape - 0.85 * side - (warp - 0.5) * 0.25
+        border = smoothstep(0.9, 1.0, side) * smoothstep(0.8, 0.99, edge)
+    else:  # inland
+        border = np.zeros_like(shape)
+        land = 1.0
+
+    if land >= 0.999:
+        thr = shape.min() - 0.02
+    else:
+        thr = np.quantile(shape, 1.0 - land)
+    s = shape - thr
+    s = s - border * (np.abs(s) + 0.25)  # force open water at the map border
+
+    pos = np.clip(s, 0, None)
+    top = max(float(np.quantile(pos[pos > 0], 0.995)) if (pos > 0).any() else 1.0, 1e-6)
+    pn = np.clip(pos / top, 0, 1.2)
+    curve = 1.25 + 0.9 * (1 - rugged)
+    h_land = np.power(pn, curve) * relief
+    # gentle coastal shelf so beaches are walkable
+    h_land = h_land * (0.35 + 0.65 * smoothstep(0.0, 0.12, pn)) + pn * 6.0
+    neg = np.clip(-s, 0, None)
+    h_sea = -np.power(np.clip(neg / max(neg.max(), 1e-6), 0, 1), 0.7) * 85.0 - neg * 12.0
+    h = np.where(s > 0, h_land, h_sea).astype(np.float32)
+
+    # soften: remove single-cell spikes, then cap how steep any hillside can be
+    h = 0.7 * h + 0.3 * blur(h, 1, 1)
+    cap = max_slope_deg(t)
+    land_now = h > 1.0
+    if land_now.any():
+        # bring the whole landscape down until hillsides are mostly under the limit, so the limit
+        # only trims the last few steep spots instead of turning every hill into the same cone
+        h = np.where(h > 0, 0.45 * h + 0.55 * np.maximum(blur(h, 2, 2), 0.0), h)
+        p85 = float(np.percentile(slope_deg(np.maximum(h, 0), cell)[land_now], 85))
+        want = cap * 0.85
+        if p85 > want:
+            h = np.where(h > 0, h * np.tan(np.radians(want)) / np.tan(np.radians(p85)), h)
+    h = limit_slope(h, cell, cap)
+    h = np.where(h > 0, 0.6 * h + 0.4 * np.maximum(blur(h, 1, 1), 0.0), h)
+    h = np.where(np.abs(h) < 0.25, np.where(h >= 0, 0.35, -0.35), h).astype(np.float32)
+    if h.max() < relief * 0.8:
+        log(f"Hills were lowered to keep slopes under {cap:.0f} degrees: highest point is {h.max():.0f} m "
+            f"(asked for {relief:.0f}). Raise ruggedness for taller, steeper hills.")
+    log(f"Terrain: {n}x{n} cells at {cell:g} m, land {100 * float((h > 0).mean()):.0f}%, "
+        f"highest point {h.max():.0f} m, deepest {h.min():.0f} m")
+    return h
+
+
+def max_slope_deg(t):
+    """Steepest hillside allowed, from the ruggedness setting (0 = rolling, 10 = mountainous)."""
+    if t.get("real"):
+        return 55.0
+    if t.get("max_slope_deg"):
+        return float(np.clip(t["max_slope_deg"], 8, 60))
+    return 9.0 + 1.8 * float(np.clip(t.get("ruggedness", 5), 0, 10))
+
+
+def limit_slope(h, cell, max_deg):
+    """Shaves hills so no land slope is steeper than max_deg. Only ever lowers ground; the sea is untouched."""
+    step = float(np.tan(np.radians(max_deg)) * cell)
+    g = np.maximum(h, 0.0).astype(np.float32)
+    for _ in range(4 * h.shape[0]):
+        p = np.pad(g, 1, mode="edge")
+        lo = np.minimum.reduce([p[:-2, 1:-1], p[2:, 1:-1], p[1:-1, :-2], p[1:-1, 2:]]) + step
+        lo = np.minimum(lo, np.minimum.reduce([p[:-2, :-2], p[:-2, 2:], p[2:, :-2], p[2:, 2:]]) + step * 1.41421)
+        new = np.minimum(g, lo)
+        if float((g - new).max()) < 0.01:
+            break
+        g = new
+    return np.where(h > 0, np.minimum(h, g), h).astype(np.float32)
+
+
+def place_ground(place):
+    """The ground a copied place stood on, as a filled grid of heights relative to its middle, plus a
+    weight grid that is 1 on and around its objects and fades to 0 away from them (never a circle)."""
+    half, step = int(place["ground_half"]), float(place["ground_step"])
+    n = 2 * half
+    G = np.full((n, n), np.nan, np.float32)
+    g = place["ground"]
+    for k in range(0, len(g), 3):
+        G[g[k + 1], g[k]] = g[k + 2]          # [z index, x index]
+    known = np.isfinite(G)
+    F = np.where(known, G, 0.0).astype(np.float32)
+    for _ in range(80):                        # fill the gaps from their neighbours
+        if known.all():
+            break
+        p = np.pad(F, 1, mode="edge")
+        kp = np.pad(known, 1, mode="edge").astype(np.float32)
+        cnt = kp[:-2, 1:-1] + kp[2:, 1:-1] + kp[1:-1, :-2] + kp[1:-1, 2:]
+        tot = (p[:-2, 1:-1] * kp[:-2, 1:-1] + p[2:, 1:-1] * kp[2:, 1:-1] + p[1:-1, :-2] * kp[1:-1, :-2] + p[1:-1, 2:] * kp[1:-1, 2:])
+        fill = (~known) & (cnt > 0)
+        F[fill] = tot[fill] / cnt[fill]
+        known = known | fill
+    F = 0.5 * F + 0.5 * blur(F, 1, 1)
+    occ = np.zeros((n, n), bool)
+    wide = half * step
+    for o in place["objects"]:
+        i, j = int((o[1] + wide) // step), int((o[2] + wide) // step)
+        if 0 <= i < n and 0 <= j < n:
+            occ[j, i] = True
+    from .noise import distance_cells
+    d = distance_cells(occ, max_d=20).astype(np.float32)
+    W = 1.0 - smoothstep(3.0, 13.0, d)         # full within ~25 m of anything built, gone by ~105 m
+    return F, W, step, wide
+
+
+def stamp_place(h, size_m, loc, place):
+    """Reshapes the land under a copied place into the ground that place was built on, turned to the
+    place's new bearing and blended into the surrounding land. Records the footprint on the location."""
+    n = h.shape[0]
+    cell = size_m / n
+    F, W, step, wide = place_ground(place)
+    turn = math.radians(float(loc["place"].get("turn", 0.0)))
+    c, s_ = math.cos(turn), math.sin(turn)
+    R = int(math.ceil(wide * 1.45 / cell))
+    gx, gy = loc["_gx"], loc["_gy"]
+    x0, x1, y0, y1 = max(0, gx - R), min(n, gx + R + 1), max(0, gy - R), min(n, gy + R + 1)
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    X = (xx - gx) * cell                        # east
+    Z = -(yy - gy) * cell                       # north (rows grow southward)
+    dx = X * c - Z * s_                         # back into the place's own frame
+    dz = X * s_ + Z * c
+    fi = (dx + wide) / step - 0.5
+    fj = (dz + wide) / step - 0.5
+    m = F.shape[0]
+    inside = (fi >= 0) & (fi <= m - 1) & (fj >= 0) & (fj <= m - 1)
+    i0 = np.clip(np.floor(fi).astype(int), 0, m - 2)
+    j0 = np.clip(np.floor(fj).astype(int), 0, m - 2)
+    u, v = np.clip(fi - i0, 0, 1), np.clip(fj - j0, 0, 1)
+
+    def samp(A):
+        return (A[j0, i0] * (1 - u) * (1 - v) + A[j0, i0 + 1] * u * (1 - v) + A[j0 + 1, i0] * (1 - u) * v + A[j0 + 1, i0 + 1] * u * v)
+    rel = samp(F)
+    w = samp(W) * inside
+    win = h[y0:y1, x0:x1].copy()
+    core = w > 0.85
+    if not core.any():
+        return float(win.mean())
+    if place.get("coastal"):
+        base = float(place["g0"])              # keep its true height above the sea so piers and beaches still meet the water
+    else:
+        base = float(np.median(win[core] - rel[core]))
+        base = max(base, 4.0 - float(rel[core].min()))
+    # The place's own ground is used exactly where things are built. Around it the existing land is not
+    # replaced: it is raised or lowered by a correction that starts as the full difference at the edge of
+    # the place and eases to nothing with distance, so the two meet with no step and the hills keep their shape.
+    delta = (base + rel) - win
+    D = np.where(core, delta, 0.0).astype(np.float32)
+    known = core.copy()
+    for _ in range(400):
+        if known.all():
+            break
+        p = np.pad(D, 1, mode="edge")
+        kp = np.pad(known, 1, mode="edge").astype(np.float32)
+        cnt = kp[:-2, 1:-1] + kp[2:, 1:-1] + kp[1:-1, :-2] + kp[1:-1, 2:]
+        tot = p[:-2, 1:-1] * kp[:-2, 1:-1] + p[2:, 1:-1] * kp[2:, 1:-1] + p[1:-1, :-2] * kp[1:-1, :-2] + p[1:-1, 2:] * kp[1:-1, 2:]
+        fill = (~known) & (cnt > 0)
+        D[fill] = tot[fill] / cnt[fill]
+        known |= fill
+    for _ in range(6):                          # soften the correction outside the place; inside it stays exact
+        D = np.where(core, D, blur(D, 2, 1))
+    from .noise import distance_cells
+    dist = distance_cells(core, max_d=60).astype(np.float32)
+    edge = np.abs(delta[core & (distance_cells(~core, max_d=3) <= 2)])
+    worst = float(np.percentile(edge, 90)) if edge.size else 0.0
+    reach = float(np.clip(worst / math.tan(math.radians(5.0)) / cell, 14.0, 55.0))  # a 5 degree ramp at most
+    fall = 1.0 - smoothstep(0.0, reach, dist)
+    h[y0:y1, x0:x1] = win + D * fall
+    loc["height"] = round(base, 2)
+    loc["_foot"] = (y0, y1, x0, x1, w.astype(np.float32))
+    loc["_core"] = (y0, y1, x0, x1, core, (base + rel).astype(np.float32))
+    return base
+
+
+def settle_sites(h, cell, locs, max_deg, log=lambda s: None):
+    """Last terrain step. Keeps every levelled site exactly level, fills under sites that would
+    otherwise sit on a ledge, and re-applies the hillside limit everywhere else."""
+    n = h.shape[0]
+    step = float(np.tan(np.radians(max_deg)) * cell)
+    pad = np.full((n, n), -1e9, np.float32)
+    g = np.full((n, n), -1e9, np.float32)
+    for l in locs:
+        if l.get("_foot") is not None:  # a copied place brings its own ground; it is not levelled
+            continue
+        gx, gy = l["_gx"], l["_gy"]
+        ht = float(l["height"])
+        # only the land near the site matters: the fill under a site slopes away and runs out at sea level
+        half = (l["strip"]["length"] + 160) / cell / 2 if l.get("strip") else l["radius"] / cell * 1.4
+        reach = int(half + max(ht, 0.0) / max(step, 1e-6) + 4)
+        x0, x1, y0, y1 = max(0, gx - reach), min(n, gx + reach + 1), max(0, gy - reach), min(n, gy + reach + 1)
+        yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+        if l.get("strip"):
+            a = np.radians(l.get("angle", 0.0))
+            dx, dy = xx - gx, -(yy - gy)
+            along = np.abs(dx * np.cos(a) + dy * np.sin(a)) - (l["strip"]["length"] + 160) / cell / 2
+            across = np.abs(-dx * np.sin(a) + dy * np.cos(a)) - (l["strip"]["width"] + 180) / cell / 2
+            out_d = np.hypot(np.maximum(along, 0), np.maximum(across, 0))  # cells outside the strip, 0 inside
+        else:
+            out_d = np.maximum(np.hypot(xx - gx, yy - gy) - (l["radius"] / cell * site_outline(l, xx - gx, yy - gy) + 1.0), 0)
+        inside = out_d <= 0
+        sub = pad[y0:y1, x0:x1]
+        sub[inside] = np.maximum(sub[inside], np.float32(ht))
+        gs = g[y0:y1, x0:x1]
+        np.maximum(gs, (ht - out_d * step).astype(np.float32), out=gs)
+    is_pad = pad > -1e8
+    h[is_pad] = pad[is_pad]
+    fill = (g > h) & (g > 0.4) & ~is_pad
+    h[fill] = g[fill]
+    out = limit_slope(h, cell, max_deg)
+    out[is_pad] = pad[is_pad]
+    h[...] = out
+    for l in locs:  # the ground under a copied place is never altered: everything on it was built to fit it
+        if l.get("_core") is not None:
+            y0, y1, x0, x1, core, target = l["_core"]
+            sub = h[y0:y1, x0:x1]
+            sub[core] = target[core]
+    return h
+
+
+def site_outline(loc, dx, dy):
+    """How far a site reaches in each direction, as a multiple of its radius (about 0.7 to 1.35).
+    Sites are uneven blobs instead of perfect circles; the outline is fixed per site by its name, so the
+    flat ground, the tree clearing and the map marker all follow the same edge. dx is east, dy is down the grid."""
+    sh = loc.get("_shape")
+    if sh is None:
+        import zlib
+        rng = np.random.default_rng(zlib.crc32(str(loc.get("name", "")).encode()) + 17 * len(str(loc.get("type", ""))))
+        sh = loc["_shape"] = [(k, float(a * rng.uniform(0.45, 1.0)), float(rng.uniform(0, 6.283)))
+                              for k, a in ((2, 0.17), (3, 0.13), (4, 0.08), (5, 0.05))]
+    th = np.arctan2(dy, dx)
+    f = 1.0
+    for k, a, ph in sh:
+        f = f + a * np.sin(k * th + ph)
+    return np.clip(f, 0.68, 1.38)
+
+
+def flatten_disc(h, cell, cx, cy, radius_m, strength=1.0, min_h=4.0, skirt_deg=11.0, loc=None):
+    """Makes the ground dead level out to radius_m around grid position (cx, cy), then eases back
+    into the surrounding land over a skirt wide enough to stay gentle. Returns the pad height."""
+    n = h.shape[0]
+    r = radius_m / cell
+    grow = 1.4 if loc is not None else 1.0
+    R0 = int(np.ceil(r * grow)) + 2
+    wy0, wy1, wx0, wx1 = max(0, int(cy) - R0), min(n, int(cy) + R0 + 1), max(0, int(cx) - R0), min(n, int(cx) + R0 + 1)
+    yy, xx = np.mgrid[wy0:wy1, wx0:wx1]
+    d0 = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
+    if loc is not None:
+        d0 = d0 / site_outline(loc, xx - cx, yy - cy)  # measured against the site's own uneven edge
+    w0 = h[wy0:wy1, wx0:wx1]
+    core = w0[d0 <= max(r * 0.6, 1.5)]
+    target = max(float(np.median(core)) if core.size else float(w0.mean()), min_h)
+    rim = w0[(d0 > r * 0.8) & (d0 <= r + 1)]
+    diff = float(np.abs(np.maximum(rim, 0.0) - target).max()) if rim.size else 0.0
+    skirt = float(np.clip(diff / np.tan(np.radians(skirt_deg)), 50.0, 450.0)) / cell
+    R = int(np.ceil(r * grow + skirt)) + 2
+    x0, x1 = max(0, int(cx) - R), min(n, int(cx) + R + 1)
+    y0, y1 = max(0, int(cy) - R), min(n, int(cy) + R + 1)
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    d = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
+    if loc is not None:
+        d = d - r * (site_outline(loc, xx - cx, yy - cy) - 1.0)  # the easing skirt starts at the uneven edge
+    win = h[y0:y1, x0:x1]
+    w = (1.0 - smoothstep(r + 1.0, r + 1.0 + skirt, d)) * strength
+    h[y0:y1, x0:x1] = win * (1 - w) + target * w
+    return target
+
+
+def _old_flatten_disc(h, cell, cx, cy, radius_m, strength=0.88, min_h=4.0):
+    n = h.shape[0]
+    r = radius_m / cell
+    R = int(np.ceil(r * 1.7)) + 2
+    x0, x1 = max(0, int(cx) - R), min(n, int(cx) + R + 1)
+    y0, y1 = max(0, int(cy) - R), min(n, int(cy) + R + 1)
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    d = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
+    win = h[y0:y1, x0:x1]
+    core = win[d <= max(r * 0.6, 1.5)]
+    target = max(float(np.median(core)) if core.size else float(win.mean()), min_h)
+    w = (1.0 - smoothstep(r * 0.85, r * 1.6, d)) * strength
+    h[y0:y1, x0:x1] = win * (1 - w) + target * w
+    return target
+
+
+def flatten_strip(h, cell, cx, cy, length_m, width_m, angle_deg, min_h=5.0):
+    """Level an oriented rectangle (airfields). angle 0 = east-west, measured anticlockwise."""
+    n = h.shape[0]
+    L = length_m / cell / 2
+    W = width_m / cell / 2
+    R = int(np.ceil(np.hypot(L, W) + 18)) + 2
+    x0, x1 = max(0, int(cx) - R), min(n, int(cx) + R + 1)
+    y0, y1 = max(0, int(cy) - R), min(n, int(cy) + R + 1)
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    a = np.radians(angle_deg)
+    dx, dy = xx - cx, -(yy - cy)  # image rows grow southward
+    along = dx * np.cos(a) + dy * np.sin(a)
+    across = -dx * np.sin(a) + dy * np.cos(a)
+    out = np.maximum(np.abs(along) - L, np.abs(across) - W)  # <0 inside
+    win = h[y0:y1, x0:x1]
+    inside = out <= 0
+    target = max(float(np.median(win[inside])) if inside.any() else float(win.mean()), min_h)
+    w = 1.0 - smoothstep(0.0, 14.0, out)
+    h[y0:y1, x0:x1] = win * (1 - w) + target * w
+    return target
+
+
+__all__ = ["generate_heights", "flatten_disc", "flatten_strip", "slope_deg", "STYLES"]
+
+
+LAST_CUT_MASK = None
+
+
+def apply_cuts(h, size_m, cuts, log=lambda s: None):
+    """Digs the marked underground works into the finished land, last of all so nothing smooths them away.
+    pit:    a flat-floored hole of the given radius and depth, for a bunker complex.
+    tunnel: a trench between two points with a floor that runs straight from one end to the other, each end
+            `depth` below the surface there, and a ramp back up to ground level beyond each end.
+    Heights are stored every `cell` metres, so walls are one cell wide: steep, not vertical."""
+    global LAST_CUT_MASK
+    n = h.shape[0]
+    cell = size_m / n
+    mask = np.zeros((n, n), bool)
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    X, Z = xx * cell, (n - 1 - yy) * cell
+
+    def ground(px, pz):
+        i, j = int(np.clip(round(px / cell), 0, n - 1)), int(np.clip(round((n - 1) - pz / cell), 0, n - 1))
+        return float(h[j, i])
+    for c in cuts or []:
+        try:
+            depth = float(np.clip(float(c.get("depth", 6)), 1.5, 60))
+            a = c.get("a")
+            if not a:
+                continue
+            if c.get("kind") == "pit":
+                r = float(np.clip(float(c.get("radius", 40)), cell * 1.5, 400))
+                inside = np.hypot(X - a[0], Z - a[1]) <= r
+                if not inside.any():
+                    continue
+                floor = max(float(np.median(h[inside])) - depth, 1.0)
+                h[inside] = np.minimum(h[inside], floor)
+                mask |= inside
+                log(f"Pit '{c.get('name', '')}': {2 * r:.0f} m across, floor at {floor:.0f} m, up to {float(ground(a[0], a[1] + r + cell) - floor):.0f} m deep at its rim")
+            else:
+                b = c.get("b")
+                if not b:
+                    continue
+                w = float(np.clip(float(c.get("width", 12)), cell, 80))
+                L = math.hypot(b[0] - a[0], b[1] - a[1])
+                if L < cell * 2:
+                    continue
+                ux, uz = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+                fa, fb = max(ground(*a) - depth, 1.0), max(ground(*b) - depth, 1.0)
+                ramp = max(depth / math.tan(math.radians(12.0)), cell * 2)
+                t = (X - a[0]) * ux + (Z - a[1]) * uz              # distance along the tunnel
+                off = np.abs(-(X - a[0]) * uz + (Z - a[1]) * ux)    # distance to its centre line
+                body = (off <= w / 2) & (t >= 0) & (t <= L)
+                floor = fa + (fb - fa) * np.clip(t / L, 0, 1)
+                h[body] = np.minimum(h[body], floor[body])
+                ra = (off <= w / 2) & (t < 0) & (t >= -ramp)        # ramps climb back to the surface past each end
+                rb = (off <= w / 2) & (t > L) & (t <= L + ramp)
+                h[ra] = np.minimum(h[ra], (fa + depth * (-t / ramp))[ra])
+                h[rb] = np.minimum(h[rb], (fb + depth * ((t - L) / ramp))[rb])
+                mask |= body | ra | rb
+                log(f"Tunnel cut '{c.get('name', '')}': {L:.0f} m long, {w:.0f} m wide, floor from {fa:.0f} m to {fb:.0f} m, {ramp:.0f} m ramps")
+        except (TypeError, ValueError, IndexError):
+            continue
+    LAST_CUT_MASK = mask if mask.any() else None
+    return mask
+
+# ---------------------------------------------------------------------------------------------------------------
+# Land shaped by hand in DownBad Architect (F7): areas painted "flat" and lines painted "highway".
+
+def _groups(pts):
+    """Brush marks that touch each other belong to one area. pts: list of (x, z, r). Returns lists of indices."""
+    n = len(pts)
+    parent = list(range(n))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    arr = np.asarray(pts, dtype=np.float64)
+    for i in range(n):
+        d = np.hypot(arr[i + 1:, 0] - arr[i, 0], arr[i + 1:, 1] - arr[i, 1])
+        for j in np.nonzero(d <= arr[i + 1:, 2] + arr[i, 2] + 1.0)[0]:
+            a, b = find(i), find(i + 1 + int(j))
+            if a != b:
+                parent[b] = a
+    out = {}
+    for i in range(n):
+        out.setdefault(find(i), []).append(i)
+    return list(out.values())
+
+
+def flatten_painted(h, size_m, marks, log=lambda s: None, min_h=3.0, skirt_deg=14.0):
+    """Every painted area becomes one dead-level pad at the middle height of the land it covers, easing back into
+    its surroundings over a gentle skirt. marks: list of (x, z, r) in metres. Returns the number of pads."""
+    if not marks:
+        return 0
+    n = h.shape[0]
+    cell = size_m / n
+    made = 0
+    for idx in _groups(marks):
+        g = np.asarray([marks[i] for i in idx], dtype=np.float64)
+        gx, gy, gr = g[:, 0] / cell, (size_m - g[:, 1]) / cell, np.maximum(g[:, 2] / cell, 0.75)
+
+        def reach(pad):
+            x0, x1 = max(0, int(gx.min() - gr.max() - pad)), min(n, int(gx.max() + gr.max() + pad) + 2)
+            y0, y1 = max(0, int(gy.min() - gr.max() - pad)), min(n, int(gy.max() + gr.max() + pad) + 2)
+            yy, xx = np.mgrid[y0:y1, x0:x1]
+            d = np.full(xx.shape, 1e9)
+            for a, b, r in zip(gx, gy, gr):      # distance outside the painted shape, in cells (0 inside)
+                d = np.minimum(d, np.sqrt((xx - a) ** 2 + (yy - b) ** 2) - r)
+            return x0, x1, y0, y1, np.maximum(d, 0.0)
+        x0, x1, y0, y1, d = reach(4)
+        if x0 >= x1 or y0 >= y1:
+            continue
+        win = h[y0:y1, x0:x1]
+        inside = d <= 0
+        if not inside.any():
+            continue
+        target = max(float(np.median(win[inside])), min_h)
+        rim = win[(d > 0) & (d <= 3)]
+        diff = float(np.abs(np.maximum(rim, 0.0) - target).max()) if rim.size else 0.0
+        skirt = float(np.clip(diff / np.tan(np.radians(skirt_deg)), 25.0, 300.0)) / cell
+        x0, x1, y0, y1, d = reach(skirt + 2)
+        win = h[y0:y1, x0:x1]
+        w = 1.0 - smoothstep(0.5, 0.5 + skirt, d)
+        h[y0:y1, x0:x1] = win * (1 - w) + target * w
+        made += 1
+    log(f"Flattened {made} hand-painted area{'s' if made != 1 else ''}.")
+    return made
+
+
+def highway_lines(strokes, step=4.0, join_m=60.0):
+    """Hand-drawn lines tidied into smooth routes. strokes: list of point lists [(x, z), ...] in drawing order."""
+    out = []
+    # A long road is drawn in sections. Sections whose ends lie close together (within 60 m) are one road.
+    parts = [list(map(tuple, pts)) for pts in strokes if len(pts) >= 2]
+    joined = True
+    while joined and len(parts) > 1:
+        joined = False
+        best = None
+        for i in range(len(parts)):
+            for j in range(i + 1, len(parts)):
+                for ei in (0, -1):
+                    for ej in (0, -1):
+                        dd = float(np.hypot(parts[i][ei][0] - parts[j][ej][0], parts[i][ei][1] - parts[j][ej][1]))
+                        if dd <= join_m and (best is None or dd < best[0]):
+                            best = (dd, i, j, ei, ej)
+        if best:
+            _, i, j, ei, ej = best
+            a = parts[i] if ei == -1 else parts[i][::-1]      # a ends at the meeting point
+            b = parts[j] if ej == 0 else parts[j][::-1]       # b starts there
+            parts[i] = a + b
+            del parts[j]
+            joined = True
+    for pts in parts:
+        p = np.asarray(pts, dtype=np.float64)
+        if len(p) < 2:
+            continue
+        seg = np.hypot(*np.diff(p, axis=0).T)
+        keep = np.concatenate([[True], seg > 0.5])
+        p = p[keep]
+        if len(p) < 2:
+            continue
+        s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(p, axis=0).T))])
+        if s[-1] < 30.0:
+            continue
+        t = np.arange(0.0, s[-1] + step * 0.5, step)
+        q = np.stack([np.interp(t, s, p[:, 0]), np.interp(t, s, p[:, 1])], axis=1)
+        k = 9                                            # a hand wobbles: average over about 36 m, ends held in place
+        if len(q) > k + 2:
+            pad = np.concatenate([np.repeat(q[:1], k // 2, 0), q, np.repeat(q[-1:], k // 2, 0)])
+            ker = np.ones(k) / k
+            q = np.stack([np.convolve(pad[:, 0], ker, "valid"), np.convolve(pad[:, 1], ker, "valid")], axis=1)
+        out.append(q)
+    return out
+
+
+def grade_highways(h, size_m, lines, log=lambda s: None, half_w=None, skirt=26.0, max_grade=0.13):
+    """Cuts and fills a level roadbed along each route: smooth along its length, flat across its width, easing
+    into the land beside it."""
+    if not lines:
+        return 0
+    n = h.shape[0]
+    cell = size_m / n
+    if half_w is None:
+        # the level bed reaches past the road's edge by more than one square of land, so every square the road
+        # touches is level right across (a square that is half bed and half hillside tilts and swallows the road)
+        half_w = 6.5 + 1.45 * cell
+    W = np.zeros_like(h, dtype=np.float32)
+    T = np.zeros_like(h, dtype=np.float32)
+    D = np.full(h.shape, 1e9, dtype=np.float32)
+    R = (half_w + skirt) / cell
+    k0 = int(np.ceil(R)) + 1
+    total = 0.0
+    for q in lines:
+        gx, gy = q[:, 0] / cell, (size_m - q[:, 1]) / cell
+        ix = np.clip(gx.astype(int), 0, n - 1); iy = np.clip(gy.astype(int), 0, n - 1)
+        prof = h[iy, ix].astype(np.float64)
+        k = max(3, int(round(90.0 / 4.0)) | 1)          # the road rises and falls gently: average over about 90 m
+        if len(prof) > k:
+            pad = np.concatenate([np.repeat(prof[:1], k // 2), prof, np.repeat(prof[-1:], k // 2)])
+            prof = np.convolve(pad, np.ones(k) / k, "valid")
+        prof = np.maximum(prof, 2.5)
+        # no stretch steeper than a road can be: where the land climbs faster, the road cuts in or is banked up
+        seg = np.concatenate([[4.0], np.hypot(*np.diff(q, axis=0).T)]) * max_grade
+        fwd, back = prof.copy(), prof.copy()
+        for i in range(1, len(prof)):
+            fwd[i] = min(max(fwd[i], fwd[i - 1] - seg[i]), fwd[i - 1] + seg[i])
+        for i in range(len(prof) - 2, -1, -1):
+            back[i] = min(max(back[i], back[i + 1] - seg[i + 1]), back[i + 1] + seg[i + 1])
+        raw = h[iy, ix].astype(np.float64)
+        prof = (fwd + back) / 2
+        total += float(np.hypot(*np.diff(q, axis=0).T).sum())
+        for a, b, t, r0 in zip(gx, gy, prof, raw):
+            sk = float(np.clip(abs(t - r0) / 0.6, skirt, 150.0))   # a deep cut or a high bank gets a wider, gentler side
+            k0 = int(np.ceil((half_w + sk) / cell)) + 1
+            x0, x1 = max(0, int(a) - k0), min(n, int(a) + k0 + 1)
+            y0, y1 = max(0, int(b) - k0), min(n, int(b) + k0 + 1)
+            if x0 >= x1 or y0 >= y1:
+                continue
+            yy, xx = np.mgrid[y0:y1, x0:x1]
+            d = np.sqrt((xx - a) ** 2 + (yy - b) ** 2) * cell
+            w = (1.0 - smoothstep(half_w, half_w + sk, d)).astype(np.float32)
+            # each bit of ground takes its height from the nearest point of the road, so the bed is level across
+            closer = d < D[y0:y1, x0:x1]
+            D[y0:y1, x0:x1][closer] = d[closer]
+            T[y0:y1, x0:x1][closer] = t
+            np.maximum(W[y0:y1, x0:x1], w, out=W[y0:y1, x0:x1])
+    h[:] = h * (1 - W) + T * W
+    log(f"Graded {len(lines)} hand-drawn highway{'s' if len(lines) != 1 else ''} ({total / 1000:.1f} km).")
+    return len(lines)
+
+
+def apply_paint(h, spec, log=lambda s: None):
+    """Reads the hand-painted marks in spec["paint"], reshapes the land for the flat areas and highways, and
+    leaves spec["_flat"] (marks to keep clear of trees) and spec["_highways"] (routes for the road pieces)."""
+    size_m = spec["size_m"]
+    flat, strokes = [], {}
+    for mark in spec.get("paint") or ():
+        kind, x, z, r = mark[0], mark[1], mark[2], mark[3]
+        if kind == "flat":
+            flat.append((x, z, r))
+        elif kind == "highway":
+            strokes.setdefault(mark[4] if len(mark) > 4 else 0, []).append((x, z))
+    lines = highway_lines(list(strokes.values()))
+    flatten_painted(h, size_m, flat, log)
+    grade_highways(h, size_m, lines, log)
+    spec["_flat"] = flat
+    spec["_rocks"] = [(m[0], m[1], m[2], m[3]) for m in spec.get("paint") or () if m[0] in ("rocks", "bigrocks")]
+    spec["_clear"] = [(m[1], m[2], m[3]) for m in spec.get("paint") or () if m[0] == "clear"]   # painted clearings
+    spec["_highways"] = [[(float(a), float(b)) for a, b in q] for q in lines]
+    # the ground under a highway is painted bare so no grass grows up through the road
+    extra = [("cement", float(a), float(b), 7.0, -1) for q in lines for a, b in q[::2]]
+    spec["paint"] = [m for m in (spec.get("paint") or ()) if not (len(m) > 4 and m[4] == -1)] + extra

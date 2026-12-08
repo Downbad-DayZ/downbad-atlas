@@ -1,0 +1,15 @@
+DownBad Atlas
+Copyright (c) 2026 DownBad. All rights reserved.
+
+You may install and use DownBad Atlas free of charge to build DayZ maps, and you own the maps you
+build with it. You may not sell DownBad Atlas or pass off modified copies of it as your own.
+
+DownBad Atlas is provided "as is", without warranty of any kind. Use it at your own risk; the authors are
+not liable for any loss or damage arising from its use.
+
+Other people's work: Atlas can read and place models from mods installed on your PC, and can copy them into
+a map you build if you switch that on. You are responsible for having the permission of each mod's author
+before you publish a map that contains or depends on their work.
+
+DownBad Atlas is not affiliated with or endorsed by Bohemia Interactive a.s. DayZ and DayZ Tools are the
+property of Bohemia Interactive a.s. and are subject to their own licence terms.
