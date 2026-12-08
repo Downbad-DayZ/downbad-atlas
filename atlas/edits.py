@@ -68,6 +68,52 @@ def read_dze(path):
     return dict(world=world, objects=objs, deleted=dels)
 
 
+HUGS_GROUND = ("\\roads\\sidewalks\\", "\\roads\\panels\\", "garbage_ground")   # used when a model's own setting cannot be read
+_PLACEMENT = {}
+
+
+def placement_of(model, work_drive):
+    """How the game stands a model on the land, from the model's own "placement" setting ('slope', 'slopelandcontact',
+    'vertical' ...). '' when it has none or the file cannot be read. Pieces set to follow the slope (pavement and
+    the like) are laid along the land by the game when an editor spawns them, but not when they are part of the
+    map: there the map file has to hold the tilt itself."""
+    import re
+    key = str(model).lower()
+    if key not in _PLACEMENT:
+        val = None
+        try:
+            with open(os.path.join(work_drive or "P:\\", *key.split("\\")), "rb") as f:
+                d = f.read()
+            m = re.search(rb"\x00placement\x00([A-Za-z]{3,24})\x00", d)
+            val = m.group(1).decode("ascii").lower() if m else ""
+        except OSError:
+            val = None
+        _PLACEMENT[key] = val
+    return _PLACEMENT[key]
+
+
+def follows_slope(model, work_drive):
+    p = placement_of(model, work_drive)
+    if p is None:          # file not readable: go by the kind of piece
+        return any(k in str(model).lower() for k in HUGS_GROUND)
+    return p.startswith("slope")
+
+
+def on_slope(pos, yaw_deg, scale, ground, lift=0.0, reach=2.5):
+    """The 12 numbers for a piece lying on the land at this spot: turned to its heading, tilted to the slope there."""
+    x, z = float(pos[0]), float(pos[2])
+    gx = (ground(x + reach, z) - ground(x - reach, z)) / (2 * reach)
+    gz = (ground(x, z + reach) - ground(x, z - reach)) / (2 * reach)
+    up = np.array([-gx, 1.0, -gz]); up /= np.linalg.norm(up)
+    y = math.radians(float(yaw_deg))
+    f0 = np.array([math.sin(y), 0.0, math.cos(y)])
+    fwd = f0 - up * float(f0 @ up); fwd /= np.linalg.norm(fwd)
+    side = np.cross(up, fwd)
+    sc = float(scale) if scale and scale > 0 else 1.0
+    p = np.array([x, float(ground(x, z)) + lift, z])
+    return tuple(float(v) for v in np.concatenate([side * sc, up * sc, fwd * sc, p]))
+
+
 def files(cls):
     os.makedirs(EDITS_DIR, exist_ok=True)
     out = []
@@ -116,7 +162,7 @@ def save_placed(cls, items):
     return len(keep)
 
 
-def load(cls, library, log=lambda m: None, game=None, ground=None):
+def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=None, follow=True):
     """Everything from the edit files of this map: objects for the map file, discs the forest must keep out of,
     trees the editor removed, and the leftovers for the server."""
     out = dict(objects=[], clear=[], deleted=[], server=[], files=0)
@@ -142,6 +188,9 @@ def load(cls, library, log=lambda m: None, game=None, ground=None):
         out["files"] += 1
         baked = 0
         left = {}
+        # pieces that follow the slope: how far above the land each model's own origin sits, measured on the
+        # pieces that already lie on level ground in this file
+        lift, laid, ready = {}, 0, []
         for t, pos, ori, sc in data["objects"]:
             if len(pos) != 3 or len(ori) != 3:
                 continue
@@ -173,14 +222,29 @@ def load(cls, library, log=lambda m: None, game=None, ground=None):
                                           ypr=[round(float(v), 3) for v in ori], scale=round(float(sc or 1.0), 3),
                                           enableCEPersistency=0))
                 continue
-            out["objects"].append((matrix(pos, ori, sc), model))
+            ready.append((model, pos, ori, sc))
             baked += 1
             if not any(k in model for k in NO_CLEAR):
                 r = float(np.clip(0.5 * size.get(model, 5.0) * (sc or 1.0) * 0.9, 1.5, 30.0))
                 out["clear"].append((float(pos[0]), float(pos[2]), r))
+        if ground and follow:
+            seen = {}
+            for model, pos, ori, sc in ready:
+                if follows_slope(model, work_drive):
+                    seen.setdefault(model, []).append(float(pos[1]) - float(ground(float(pos[0]), float(pos[2]))))
+            lift = {m: float(np.median([d for d in v if abs(d) < 0.6] or [0.0])) for m, v in seen.items()}
+        for model, pos, ori, sc in ready:
+            if model in lift:
+                out["objects"].append((on_slope(pos, ori[0], sc, ground, lift[model]), model))
+                laid += 1
+            else:
+                out["objects"].append((matrix(pos, ori, sc), model))
         for t, pos in data["deleted"]:
             if len(pos) == 3:
                 out["deleted"].append((float(pos[0]), float(pos[2])))
+        if laid:
+            log(f"Edits: {laid:,} of them are pieces that follow the ground (pavement and the like: {len(lift)} kinds). They are "
+                "laid along the slope of the land, the way the editor shows them.")
         log(f"Edits: {baked:,} objects from {os.path.basename(path)} are built into the map"
             + (f", {len(data['deleted'])} trees it removed are left out" if data["deleted"] else "") + ".")
     low_y = {str(m.get("p", "")).lower(): float(m["min"][1]) for m in models if m.get("min")}

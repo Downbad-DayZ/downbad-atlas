@@ -198,7 +198,7 @@ def public_settings(s):
                 mod_share=int(s.get("mod_share", 50)), mod_trees=bool(s.get("mod_trees")),
                 bundle_mods=bool(s.get("bundle_mods", not _dirs.FROZEN)), author=s.get("author") or "",
                 sign_mods=s.get("sign_mods", True) is not False, fast_pack=s.get("fast_pack", True) is not False,
-                server_mission=s.get("server_mission", True) is not False, own_window=s.get("own_window") is True,
+                server_mission=s.get("server_mission", True) is not False, own_window=s.get("own_window") is True, edits_follow_slope=s.get("edits_follow_slope", True) is not False,
                 asset_folders=s.get("asset_folders") or "", work_drive=s.get("work_drive") or "P:\\", tools_dir=s.get("tools_dir") or "", game_dir=s.get("game_dir") or "")
 
 
@@ -424,7 +424,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(dict(error="That folder does not exist yet."), 400)
             if path == "/api/settings":
                 s = load_settings()
-                for k in ("bundle_mods", "sign_mods", "fast_pack", "server_mission", "own_window"):
+                for k in ("bundle_mods", "sign_mods", "fast_pack", "server_mission", "own_window", "edits_follow_slope"):
                     if k in data:
                         s[k] = bool(data[k])
                 if "author" in data:
