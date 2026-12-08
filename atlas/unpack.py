@@ -328,6 +328,105 @@ def brand_top(top):
     return "d0"[:n] if new == "dz" else new
 
 
+# classes of the game itself that a mod's object class may safely be built on
+_GAME_BASES = {"housenodestruct": "HouseNoDestruct", "house": "House", "static": "Static", "building": "Building",
+               "nonstrategic": "NonStrategic", "strategic": "Strategic", "buildingsuper": "BuildingSuper",
+               "inventory_base": "Inventory_Base", "container_base": "Container_Base"}
+
+
+def carry_classes(by_top, placed, rename, cls, addons_dir, log=print):
+    """Bring the settings class of every mod object placed on the map into the map's own mod.
+
+    A mod says in its settings how each object works: its doors, its moving parts and the pose they rest in. The
+    models were already carried over; without these classes a model with moving parts shows up in pieces. Each
+    class is written with everything it inherits inside its mod folded in, pointing at the map's own copy of the
+    model. The game ties a model built into a map to the class named "Land_" plus the model's file name, so where
+    a mod named its class differently, a class of that name is added as well."""
+    import re
+    from . import rap
+    out_pbo = os.path.join(addons_dir, f"{cls}_x_cfg.pbo")
+    ident = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+    tops = sorted({m.split("\\")[0] for m in placed if "\\" in m and not m.startswith("dz\\")})
+
+    def moved(s):
+        """A path inside a mod, pointed at the map's own copy of that mod's folder."""
+        lead = len(s) - len(s.lstrip("\\/"))
+        body = s[lead:].replace("/", "\\")
+        top, sep, rest = body.partition("\\")
+        return s[:lead] + rename[top.lower()] + sep + rest if sep and top.lower() in rename else s
+
+    def repoint(c):
+        for k in list(c):
+            v = c[k]
+            if isinstance(v, rap.Cls):
+                repoint(v)
+            elif isinstance(v, str):
+                c[k] = moved(v)
+            elif isinstance(v, list):
+                c[k] = [moved(x) if isinstance(x, str) else x for x in v]
+
+    classes, bases, addons, done, by_model = [], set(), {"DZ_Data"}, set(), {}
+    for top in tops:
+        for pbo, prefix, entries, data_at in by_top.get(top, ()):
+            pos = data_at
+            for name, packing, orig, size in entries:
+                here = pos
+                pos += size
+                if not size or name.replace("/", "\\").lower().split("\\")[-1] != "config.bin":
+                    continue
+                try:
+                    root = rap.read(_read_entry((pbo, here, size, packing, orig)))
+                except rap.BadConfig:
+                    continue
+                cv = rap.find(root, "CfgVehicles")
+                if cv is None:
+                    continue
+                patches = rap.find(root, "CfgPatches")
+                for p in (patches or {}).values():
+                    if isinstance(p, rap.Cls):
+                        for k, v in p.items():
+                            if k.lower() == "requiredaddons" and isinstance(v, list):
+                                addons.update(a for a in v if isinstance(a, str) and a.upper().startswith("DZ_")
+                                              and ident.fullmatch(a))
+                for cname, c in cv.items():
+                    if not isinstance(c, rap.Cls) or not ident.fullmatch(cname) or cname.lower() in done:
+                        continue
+                    flat, base = rap.flatten(cv, cname)
+                    mkey = next((k for k in (flat or {}) if k.lower() == "model"), None)
+                    if mkey is None or not isinstance(flat[mkey], str):
+                        continue
+                    model = flat[mkey].replace("/", "\\").lstrip("\\").lower()
+                    if model not in placed:
+                        continue
+                    repoint(flat)
+                    base = _GAME_BASES.get((base or "").lower(), "HouseNoDestruct")
+                    bases.add(base)
+                    done.add(cname.lower())
+                    classes.append(rap.text(cname, flat, base))
+                    by_model.setdefault(model, cname)
+    # the name the game looks for when the model is part of a map
+    for model, cname in sorted(by_model.items()):
+        stem = os.path.splitext(model.split("\\")[-1])[0]
+        want = "Land_" + stem
+        if ident.fullmatch(want) and want.lower() not in done:
+            done.add(want.lower())
+            classes.append(f"\tclass {want}: {cname}\n\t{{\n\t}};")
+    if not classes:
+        if os.path.isfile(out_pbo):
+            os.remove(out_pbo)
+        return 0
+    cfg = ("// Written by DownBad Atlas: the settings of the mod objects placed on this map, so they work from the\n"
+           "// map's own copies of their models. Rewritten on every build.\n"
+           "class CfgPatches\n{\n\tclass dba_" + cls + "_objects\n\t{\n\t\tunits[] = {};\n\t\tweapons[] = {};\n"
+           "\t\trequiredVersion = 0.1;\n\t\trequiredAddons[] = {" + ", ".join(f'"{a}"' for a in sorted(addons)) + "};\n\t};\n};\n\n"
+           "class CfgVehicles\n{\n" + "".join(f"\tclass {b};\n" for b in sorted(bases)) + "\n"
+           + "\n".join(classes) + "\n};\n")
+    _write_pbo(out_pbo, f"dba_{cls}_objects", {"config.cpp": (None, 0, 0, 0, 0)}, {"config.cpp": cfg.encode("latin-1", "replace")})
+    log(f"Mod objects: the settings of {len(by_model)} kinds of placed mod objects (doors, moving parts, how they rest) "
+        f"now travel with the map ({len(classes)} classes).")
+    return len(classes)
+
+
 def bundle_models(models, game, addons_dir, cls, log=print, brand=False):
     """Makes the map carry its own copies of the mod models placed on it. Starting from those models, follows
     every texture, material and attached model they name, finds each file in the installed mods and packs them
@@ -430,6 +529,11 @@ def bundle_models(models, game, addons_dir, cls, log=print, brand=False):
     for top, items in tops.items():
         total += _write_pbo(os.path.join(addons_dir, f"{cls}_x_{top}.pbo"), top, items,
                             {rel: b for (t, rel), b in blobs.items() if t == top})
+    try:
+        carry_classes(by_top, {m.lower().lstrip("\\") for m in models}, rename, cls, addons_dir, log)
+    except Exception as e:                    # never let this stop a build: the models themselves are in
+        log(f"Note: the mod objects' own settings could not be carried into the map ({e}). Objects with moving "
+            "parts from those mods may show in pieces.")
     # a file named inside a model but found nowhere is usually a leftover name, so only real model misses matter
     placed = {x.lower().lstrip("\\") for x in models}
     lost_models = sorted(m for m in missing if m in placed)
