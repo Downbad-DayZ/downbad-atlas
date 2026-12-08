@@ -117,6 +117,30 @@ def on_slope(pos, yaw_deg, scale, ground, lift=0.0, reach=2.5):
     return tuple(float(v) for v in np.concatenate([side * sc, up * sc, fwd * sc, p]))
 
 
+def counter_slope(mat, ground, reach=2.5):
+    """The same placement, turned back by the slope of the land under it.
+
+    Models whose own "placement" setting says slope (pavement, kerbs, many walls and fences) are leaned to the
+    land under them when they are part of a map - that is how fences follow hills. An editor does not do that,
+    so a level street laid over sloping ground looks smooth in the editor and comes out as a row of small ramps
+    in the built map. Turning each piece the opposite way first cancels the lean, so the piece ends up exactly as
+    the editor file has it. Returns (matrix, slope in degrees)."""
+    x, z = float(mat[9]), float(mat[11])
+    gx = (ground(x + reach, z) - ground(x - reach, z)) / (2 * reach)
+    gz = (ground(x, z + reach) - ground(x, z - reach)) / (2 * reach)
+    n = np.array([-gx, 1.0, -gz]); n /= np.linalg.norm(n)
+    deg = math.degrees(math.acos(max(-1.0, min(1.0, float(n[1])))))
+    if deg < 0.15 or deg > 30.0:        # level, or a cliff face where leaning makes no sense: leave as saved
+        return mat, 0.0
+    axis = np.cross([0.0, 1.0, 0.0], n); sn = float(np.linalg.norm(axis)); axis /= sn
+    ang = -math.asin(min(1.0, sn))                      # the opposite turn
+    K = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+    Q = np.eye(3) + math.sin(ang) * K + (1 - math.cos(ang)) * (K @ K)
+    v = np.asarray(mat[:9], dtype=np.float64).reshape(3, 3)
+    out = (Q @ v.T).T
+    return tuple(float(a) for a in out.reshape(9)) + tuple(float(a) for a in mat[9:12]), deg
+
+
 def fit_land(h, size_m, pavement, log=lambda m: None, most=1.5, sea=0.3):
     """Lower the land, in place, wherever it covers level pavement baked from an editor file. Builders lay streets
     on the land as it was when they built; if the land has since risen under a street, or the street runs past the
@@ -239,7 +263,7 @@ def save_placed(cls, items):
     return len(keep)
 
 
-def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=None, follow=True):
+def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=None, follow=True, counter=False):
     """Everything from the edit files of this map: objects for the map file, discs the forest must keep out of,
     trees the editor removed, and the leftovers for the server."""
     out = dict(objects=[], clear=[], deleted=[], server=[], files=0, ids=[], yaws=[], pavement=[])
@@ -272,6 +296,7 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
         # pieces that follow the slope: how far above the land each model's own origin sits, measured on the
         # pieces that already lie on level ground in this file
         lift, laid, kept, ready = {}, 0, 0, []
+        countered, steepest = 0, 0.0
         base = os.path.basename(path)
         for n_obj, (t, pos, ori, sc) in enumerate(data["objects"]):
             if len(pos) != 3 or len(ori) != 3:
@@ -334,6 +359,14 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
             if model in lift and level and abs(above - lift[model]) <= ON_LAND:
                 out["objects"].append((on_slope(pos, ori[0], sc, ground, above if exact else lift[model]), model))
                 laid += 1
+            elif counter and ground and follows_slope(model, work_drive):
+                m12, deg = counter_slope(matrix(pos, ori, sc), ground)
+                out["objects"].append((m12, model))
+                countered += deg >= 0.15
+                steepest = max(steepest, deg)
+                out["ids"].append(oid)
+                out["yaws"].append(float(ori[0]))
+                continue
             else:
                 kept += model in lift
                 out["objects"].append((matrix(pos, ori, sc), model))
@@ -352,6 +385,10 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
         if kept:
             log(f"Edits: {kept:,} pieces of pavement sit on platforms, piers or raised floors, or were tilted by hand. "
                 "Those are built in exactly as saved.")
+        if countered:
+            log(f"Edits: {countered:,} pieces that the game leans to the land (pavement, kerbs, some walls) lie over "
+                f"sloping ground (up to {steepest:.1f} degrees). They are turned back by that slope so they come out as "
+                "the editor file has them. This is new in 1.3.1 and still being checked in game.")
         log(f"Edits: {baked:,} objects from {os.path.basename(path)} are built into the map"
             + (f", {len(data['deleted'])} trees it removed are left out" if data["deleted"] else "") + ".")
     if changed or removed:

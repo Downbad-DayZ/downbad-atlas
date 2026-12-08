@@ -213,7 +213,8 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
             u, v = fc - c0, fr - r0
             return (_h[r0, c0] * (1 - u) + _h[r0, c0 + 1] * u) * (1 - v) + (_h[r0 + 1, c0] * (1 - u) + _h[r0 + 1, c0 + 1] * u) * v
         ed = _edits.load(cls_name, library, log, game, ground=_ground_at, work_drive=work_drive,
-                         follow=spec.get("edits_follow_slope") is True)  # towns and bases built by hand in Architect (.dze files)
+                         follow=spec.get("edits_follow_slope") is True,
+                         counter=spec.get("edits_counter_slope", True) is not False)  # towns and bases built by hand in Architect (.dze files)
         spec["_edit_clear"], spec["_edit_deleted"] = ed["clear"], ed["deleted"]
         if ed["pavement"] and spec.get("edits_fit_land", True) is not False:
             _edits.fit_land(h, spec["size_m"], ed["pavement"], log)
