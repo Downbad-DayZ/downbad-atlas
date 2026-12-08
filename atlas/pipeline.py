@@ -11,7 +11,7 @@ import numpy as np
 from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 
-VERSION = "1.5"
+VERSION = "1.5.1"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
@@ -490,7 +490,7 @@ def run_build(spec, settings, job):
                         raise RuntimeError(f"This map is in use, so it cannot be updated: another program has {n} open. Close DayZ "
                                            "(and DayZ Publisher if an upload is still running), then click Update again.")
         s["edits_follow_slope"] = settings.get("edits_follow_slope") is True
-        s["edits_fit_land"] = settings.get("edits_fit_land", True) is not False
+        s["edits_fit_land"] = settings.get("edits_fit_land") is True
         h, locs, rds = make_world(s, job.log)
         key = (settings.get("api_key") or "").strip()
         if key and locs and not s.get("land_only"):

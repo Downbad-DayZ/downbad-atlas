@@ -233,7 +233,7 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
                          follow=spec.get("edits_follow_slope") is True,
                          counter=spec.get("edits_counter_slope", True) is not False, record=0 if spec.get("_preview") else spec["_build_stamp"])  # towns and bases built by hand in Architect (.dze files)
         spec["_edit_clear"], spec["_edit_deleted"] = ed["clear"], ed["deleted"]
-        if ed["pavement"] and spec.get("edits_fit_land", True) is not False:
+        if ed["pavement"] and spec.get("edits_fit_land") is True:
             _edits.fit_land(h, spec["size_m"], ed["pavement"], log)
         world_objects, object_report = _populate(h, spec, locs, roads, forest, cls, library, locations_dir, regenerate, log, mods)
         world_objects = list(world_objects) + ed["objects"]

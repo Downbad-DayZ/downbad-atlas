@@ -79,6 +79,15 @@ def migrate_settings():
             save_settings(s)
         except OSError:
             pass
+    if s and not s.get("exact_edits_1_5"):
+        # 1.3 to 1.5 lowered the land wherever it covered pavement from an editor file. Builders sink pieces into
+        # the ground on purpose, so from 1.5.1 the land is left alone unless the user asks for this.
+        s["edits_fit_land"] = False
+        s["exact_edits_1_5"] = True
+        try:
+            save_settings(s)
+        except OSError:
+            pass
     if s and not s.get("exact_edits_1_3"):
         # 1.1.3 and 1.2 switched slope-laying on for everyone; it moved pieces builders had placed on purpose.
         # From 1.3 editor files are baked exactly as saved unless the user turns this back on.
@@ -227,7 +236,7 @@ def public_settings(s):
                 mod_share=int(s.get("mod_share", 50)), mod_trees=bool(s.get("mod_trees")),
                 bundle_mods=bool(s.get("bundle_mods", not _dirs.FROZEN)), author=s.get("author") or "",
                 sign_mods=s.get("sign_mods", True) is not False, fast_pack=s.get("fast_pack", True) is not False,
-                server_mission=s.get("server_mission", True) is not False, own_window=s.get("own_window") is True, edits_follow_slope=s.get("edits_follow_slope") is True, edits_fit_land=s.get("edits_fit_land", True) is not False,
+                server_mission=s.get("server_mission", True) is not False, own_window=s.get("own_window") is True, edits_follow_slope=s.get("edits_follow_slope") is True, edits_fit_land=s.get("edits_fit_land") is True,
                 asset_folders=s.get("asset_folders") or "", work_drive=s.get("work_drive") or "P:\\", tools_dir=s.get("tools_dir") or "", game_dir=s.get("game_dir") or "")
 
 
