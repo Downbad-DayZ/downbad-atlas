@@ -10,7 +10,7 @@ Atlas makes the land. Towns and bases are built by people on the lots Atlas prep
 2. Run it. Windows may show "Windows protected your PC" because the installer is not code-signed: click **More info**, then **Run anyway**.
 3. Start **DownBad Atlas** from the desktop icon or Start menu. Windows asks for administrator permission each time; Atlas needs it to see the DayZ Tools work drive.
 
-Atlas opens in its own window. Use the **Quit** button in the top bar to close it completely.
+Atlas opens as a tab in your usual browser, at `http://127.0.0.1:8765`. Closing the tab does not close Atlas: use the **Quit** button in the top bar to close it completely. Starting Atlas again while it is running just opens the tab again.
 
 ## What you need
 

@@ -198,7 +198,7 @@ def public_settings(s):
                 mod_share=int(s.get("mod_share", 50)), mod_trees=bool(s.get("mod_trees")),
                 bundle_mods=bool(s.get("bundle_mods", not _dirs.FROZEN)), author=s.get("author") or "",
                 sign_mods=s.get("sign_mods", True) is not False, fast_pack=s.get("fast_pack", True) is not False,
-                server_mission=s.get("server_mission", True) is not False, own_window=s.get("own_window", True) is not False,
+                server_mission=s.get("server_mission", True) is not False, own_window=s.get("own_window") is True,
                 asset_folders=s.get("asset_folders") or "", work_drive=s.get("work_drive") or "P:\\", tools_dir=s.get("tools_dir") or "", game_dir=s.get("game_dir") or "")
 
 
@@ -580,8 +580,8 @@ def _find_running(port):
 
 
 def _open(url):
-    """Show Atlas in its own window when Edge or Chrome is installed (no address bar or tabs), else in the default
-    browser.
+    """Show Atlas as a tab in the default browser. With "own window" switched on in Settings it opens in an Edge or
+    Chrome app window instead (off by default: on some PCs that window stays blank).
 
     The installed program runs as administrator, and a browser started directly by an administrator program shows
     a blank white page. So the browser is started through Windows Explorer instead, which always starts things as
@@ -598,7 +598,7 @@ def _open(url):
                 exe = os.path.join(root, rel) if root else ""
                 if exe and os.path.isfile(exe) and not browser:
                     browser = exe
-        if browser and load_settings().get("own_window", True) is not False:
+        if browser and load_settings().get("own_window") is True:
             try:
                 lnk = os.path.join(APP_DIR, "Atlas window.lnk")
                 if os.path.isfile(lnk):
