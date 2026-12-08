@@ -121,6 +121,7 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
   <b>3D Studio</b> shows the land in 3D. Raise, lower, smooth and flatten it, draw lakes, rivers, mountains and airfields, and place objects.<br>
   <b>Paint</b> opens the map from above. Paint roads, ground types, trees, rocks and flat building areas onto it.<br>
   <b>Building lots</b> opens the list of flat spots Atlas prepared for your builders, with their positions (maps planned by Atlas only).<br>
+  <b>Server mission</b> opens the folder with a complete server mission for the map. Its README says how to put it on a server.<br>
   <b>Picture</b> saves a large image of the map and a Steam Workshop sized one to the output folder.<br>
   <b>Output folder</b> holds the finished mod (the folder starting with @), the test mission and the build log.<br>
   <b>Rename</b> builds the same map again under a new name and then removes the old one.<br>
@@ -236,14 +237,15 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
   <ul><li><b>Raise, Lower, Smooth, Flatten, Roughen:</b> pick one, then hold the left mouse button on the land.</li>
   <li><b>Lake, River, Mountain, Airfield:</b> click points on the land, then press <span class="k">Enter</span>. These are available on maps planned by Atlas.</li>
   <li><b>Objects:</b> search for a model, then click the land to place it.</li>
-  <li>Press <b>Save sculpting</b>. Saving does not change the game yet: go back to Atlas and press <b>Update</b> on the map.</li>
+  <li>Your own models show in their true shape when their editable source file is on the work drive. The game's models and packed mods show as boxes of the right size.</li>
+  <li>Press <b>Save changes</b>. Saving does not change the game yet: go back to Atlas and press <b>Update</b> on the map.</li>
   <li>When the roads and lots are where you want them, press <b>Lock roads and lots</b> so later changes to the land never move them. Do this before anyone starts building on the map.</li></ul>
 
   <h3>6. Paint roads, ground and trees</h3>
   <p>On My maps press <b>Paint</b>. You see the map from above. Pick a brush on the left and paint: highways, cement, sand, dirt, thick trees, tree clumps, clearings, rocks and flat areas. Right mouse drags the map, the wheel zooms. Press <b>Save and update the map</b> to build the paint in.</p>
 
   <h3>7. Update, look, repeat</h3>
-  <p>Every change you make in the Studio or the painter waits until you press <b>Update</b>. A map card shows an amber line when it has changes waiting. Update rebuilds the map with the same land and builds everything in. It takes as long as the first build, so batch your changes.</p>
+  <p>Every change you make in the Studio or the painter waits until you press <b>Update</b>. A map card shows an amber line when it has changes waiting. Update rebuilds the map with the same land and builds everything in. With fast packing on (the default), an update only converts the ground pictures that changed, so small changes build much quicker than the first build. Shaping the land and packing the world file still take the same time, so it is still worth batching changes.</p>
 
   <h3>8. Hand the map to your builders</h3>
   <ol><li>The finished mod is the folder starting with <b>@Atlas_</b> in the output folder. Give it to your builders, or publish it to the Workshop as unlisted so they can subscribe.</li>
@@ -255,10 +257,16 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
   <ol><li>Fill in <b>Your name or team</b> in Settings, then Update the map once more so the mod carries it.</li>
   <li>If your map uses models from other mods, decide how players get them. By default they must subscribe to those mods too. With <b>Copy mod models into the map's own mod</b> switched on in Settings, the models travel inside your map and players load one mod. Only do that with the mod authors' permission.</li>
   <li>Open DayZ Tools, start <b>Publisher</b>, point it at the @Atlas_ folder, give it a name and a picture (the <b>Picture</b> button makes a Workshop sized one) and upload.</li>
-  <li>Atlas does not sign the mod. Most servers need a signed mod: use DayZ Tools' DSSignFile with your own key, or the Publisher's signing option, before uploading.</li></ol>
+  <li>Atlas signs the mod on every build with a key in your name (switch in Settings). The matching .bikey is in the mod's Keys folder; server owners copy it into their server's keys folder. Your private key stays in the Atlas data folder under keys: back it up, never share it.</li></ol>
 
   <h3>10. Run it on a server</h3>
-  <p>A server needs the map mod loaded and a mission for that map. The test mission Atlas writes (in the output folder under Missions) is enough to walk around, but it has no loot economy. A full server mission, with loot tables and spawn points for your map, is not made by Atlas yet and has to be set up by hand from a DayZ mission template.</p>
+  <p>Every build writes a complete server mission into the output folder, under Missions, in a folder called dayzOffline.(your map). Press <b>Server mission</b> on the map card to open it.</p>
+  <ol><li>Copy that folder into your server's mpmissions folder and set <span class="k">template="dayzOffline.yourmap";</span> in serverDZ.cfg.</li>
+  <li>Start the server with the map mod loaded, and copy the .bikey into the server's keys folder.</li></ol>
+  <p><b>What Atlas writes for your map:</b> where players start (along the shore), where vehicles, boats, police wrecks and helicopter crashes can appear, an infected zone at every building lot matched to what the lot is, animal herds in the wild and farm animals at farms, and the loot zones (towns, military, farms, coast and so on, with loot tiers rising from the shore to the interior).</p>
+  <p><b>What it takes from the game:</b> the loot tables themselves are Bohemia's standard Chernarus economy, from your DayZ Server install or downloaded from Bohemia. Tune them as on any server; Atlas never overwrites your changes.</p>
+  <p><b>One thing you must do yourself:</b> loot spawns in buildings, and Atlas only knows the buildings that are part of the map. After your builders have placed towns with an editor, the buildings have to be exported from the running game so the economy knows them. The README in the mission folder explains how. Until then you get vehicles, infected and animals, but little loot.</p>
+  <p>Contaminated zones, trains, convoys and seasonal events are not set up.</p>
 
   <h3>If something goes wrong</h3>
   <ul><li><b>A setup line is red.</b> Follow the instructions beside it on the My maps tab, then press Check again.</li>
@@ -344,7 +352,7 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
 
 <section>
   <h2><b>5</b>Build</h2>
-  <p class="sub">Atlas writes the map to the work drive, packs it into a mod with DayZ Tools and sets up a test mission. Packing is the slow part: DayZ Tools converts every ground texture, and Atlas cannot speed that up. You can keep using your PC, but leave Atlas and DayZ Tools' work drive alone until it says Done. Close DayZ first.</p>
+  <p class="sub">Atlas writes the map to the work drive, packs it into a mod with DayZ Tools and sets up a test mission. The first build of a map is the slowest, because every ground picture has to be converted; later updates only convert what changed. You can keep using your PC, but leave Atlas and DayZ Tools' work drive alone until it says Done. Close DayZ first.</p>
   <div class="row"><button class="primary" id="buildBtn" onclick="startBuild()" disabled>Build this map</button>
     <button id="playBtn" class="hide" onclick="openThing('launcher')">Play</button>
     <button id="outBtn" class="hide" onclick="openThing('output')">Open output folder</button>
@@ -381,6 +389,9 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
   <h3>Your maps</h3>
   <label>Your name or team (written as the author of the maps you build)</label><input id="author" maxlength="60">
   <label style="margin-top:12px;display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="bundle" style="width:auto;margin-top:3px"><span>Copy mod models into the map's own mod, so players load one mod only. <b>Only switch this on for mods you made or have the author's permission to repack.</b> When off, the map loads those mods alongside it.</span></label>
+  <label style="margin-top:12px;display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="signMods" style="width:auto;margin-top:3px"><span><b>Sign the mod.</b> Most servers only accept signed mods. Atlas makes a key in your name the first time (it uses "Your name or team" above) and signs every build with it. The public half (.bikey) is put in the mod's Keys folder for server owners. <button class="ghost" style="padding:2px 10px" onclick="api('/api/open',{what:'keys',cls:'x'}).catch(e=>alert('No key has been made yet. One is made on the next build.'))">Open my keys folder</button><br>Back that folder up, and never share the .biprivatekey file.</span></label>
+  <label style="margin-top:12px;display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="fastPack" style="width:auto;margin-top:3px"><span><b>Fast packing.</b> Atlas converts ground pictures itself, several at a time, and on an update only converts the ones that changed. Much quicker than the standard DayZ Tools packer, which converts everything every time. If a map's ground ever looks wrong in the game, switch this off and update the map again.</span></label>
+  <label style="margin-top:12px;display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="srvMission" style="width:auto;margin-top:3px"><span><b>Write a server mission.</b> Every build also writes a complete server mission for the map (loot economy, player spawns, vehicles, infected, animals, loot zones) into the output folder under Missions. Your own changes to its loot tables are never overwritten.</span></label>
   <h3>Understanding detailed descriptions (optional)</h3>
   <p class="sub" style="margin:0 0 8px">"Plan it" on the New map tab reads simple wording and counts by itself. With your own Anthropic API key it understands long, detailed descriptions. The key is stored only in settings.json on this PC and sent only to Anthropic. Usage is billed to your Anthropic account.</p>
   <label>Anthropic API key</label>
@@ -430,7 +441,7 @@ function showStatus(s){
   $('checks').innerHTML=s.checks.map(c=>'<li class="'+(c.ok?'okc':'badc')+'">'+(c.ok?'&#10003; ':'&#10007; ')+esc(c.text)+'</li>').join('');
   const st=s.settings; $('keyHint').textContent=st.has_key?'A key is saved ('+st.key_hint+'). Leave blank to keep it.':'No key saved. Without one, the built-in reader handles counts and simple wording.';
   $('afolders').value=st.asset_folders||''; showLib(s.library);
-  $('author').value=st.author||''; $('bundle').checked=!!st.bundle_mods; $('dataDir').textContent=s.data_dir||'';
+  $('author').value=st.author||''; $('bundle').checked=!!st.bundle_mods; $('signMods').checked=!!st.sign_mods; $('fastPack').checked=!!st.fast_pack; $('srvMission').checked=!!st.server_mission; $('dataDir').textContent=s.data_dir||'';
   $('quitBtn').classList.toggle('hide',!s.installed);
   showUpdate(s);
   $('model').value=st.model; $('outdir').value=st.output_dir; $('wd').value=st.work_drive; $('tools').value=st.tools_dir; $('game').value=st.game_dir;
@@ -574,6 +585,7 @@ async function loadOld(){
     '<div class="acts"><button class="'+(pend?'primary':'')+'" onclick="rebuildOld('+q(m.cls)+')">Update</button><button '+(m.playable?'':'disabled ')+'onclick="playOld('+q(m.cls)+')">Play</button>'+
     '<button onclick="location.href=\'/studio?cls=\'+encodeURIComponent('+q(m.cls)+')">3D Studio</button><button onclick="paintOld('+q(m.cls)+','+q(m.name)+')">Paint</button><span style="flex:1"></span>'+
     (m.lots?'<button class="ghost" onclick="openFor(\'lots\','+q(m.cls)+')">Building lots</button>':'')+
+    (m.server_mission?'<button class="ghost" onclick="openFor(\'mission\','+q(m.cls)+')">Server mission</button>':'')+
     '<button class="ghost" onclick="pictureOld('+q(m.cls)+')">Picture</button><button class="ghost" onclick="openFor(\'output\','+q(m.cls)+')">Output folder</button>'+
     '<button class="ghost" onclick="renameOld('+q(m.cls)+','+q(m.name)+')">Rename</button><button class="ghost" onclick="removeOld(this,'+q(m.cls)+','+q(m.name)+')">Remove</button></div></div>'; }).join('');
 }
@@ -660,7 +672,7 @@ async function quitAtlas(){
 }
 async function openSettings(){ showStatus(await api('/api/status')); $('key').value=''; dlg.showModal(); }
 async function saveSettings(){
-  const body={asset_folders:$('afolders').value,model:$('model').value,output_dir:$('outdir').value,work_drive:$('wd').value,tools_dir:$('tools').value,game_dir:$('game').value,author:$('author').value,bundle_mods:$('bundle').checked};
+  const body={asset_folders:$('afolders').value,model:$('model').value,output_dir:$('outdir').value,work_drive:$('wd').value,tools_dir:$('tools').value,game_dir:$('game').value,author:$('author').value,bundle_mods:$('bundle').checked,sign_mods:$('signMods').checked,fast_pack:$('fastPack').checked,server_mission:$('srvMission').checked};
   if($('key').value.trim()) body.api_key=$('key').value.trim();
   await api('/api/settings',body); showStatus(await api('/api/status')); $('key').value=''; $('setSaved').innerHTML='<span class="okc">Saved.</span>'; setTimeout(()=>$('setSaved').textContent='',2500);
 }

@@ -11,7 +11,7 @@ import numpy as np
 from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 
-VERSION = "1.0"
+VERSION = "1.1"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
@@ -293,6 +293,7 @@ def saved_projects(settings):
                     out.append(dict(cls=cls, name=sp.get("name") or cls, size_m=sp.get("size_m"), seed=sp.get("seed"),
                                     island_plan=project_info(settings, cls).get("island_plan", False),
                                     pending=pending_changes(settings, cls), lots=os.path.isfile(lots_file),
+                                    server_mission=os.path.isdir(os.path.join(out_dir, "Missions", "dayzOffline." + cls)),
                                     biome=(sp.get("terrain") or {}).get("biome") or "",
                                     playable=os.path.isfile(os.path.join(out_dir, f"Play-{cls}.bat")),
                                     t=_done(out_dir, cls, f), when=time.strftime("%d %b %H:%M", time.localtime(_done(out_dir, cls, f)))))
@@ -551,9 +552,20 @@ def run_build(spec, settings, job):
             job.log(f"Building lots: {len(lots)} marked with a red X on the map and listed in {os.path.join(out_dir, cls + '-building-lots.txt')}")
         result = dict(class_name=cls, project=proj["root"], mission=mission, output=out_dir, log=log_path,
                       locations=loc_dir, objects=proj.get("objects", 0))
+        if settings.get("server_mission", True) is not False:
+            try:
+                from . import mission as _mission
+                net = (s.get("_wild") or {}).get("roads") or [r.get("points") for r in (rds or []) if isinstance(r, dict)]
+                result["server_mission"] = _mission.write_server_mission(
+                    out_dir, cls, s["name"], VERSION, h, s["size_m"], lots, locs, net, proj.get("buildings") or [],
+                    settings, os.path.join(app_dir, "cache"), job.log)
+            except Exception as e:
+                job.log(f"WARNING: the server mission could not be written ({e}). The map itself is not affected.")
         if on_windows:
             mod_name = "Atlas_" + cls
-            mod, _ = build.pack(proj, paths, out_dir, mod_name, job.log, author=settings.get("author") or "")
+            fast = os.path.join(app_dir, "cache", "paa", cls) if settings.get("fast_pack", True) is not False else None
+            mod, _ = build.pack(proj, paths, out_dir, mod_name, job.log, author=settings.get("author") or "", fast_cache=fast,
+                                progress=lambda f: setattr(job, "progress", 0.62 + 0.3 * f))
             job.progress = 0.97
             result["mod"] = mod
             extra = []
@@ -612,6 +624,11 @@ def run_build(spec, settings, job):
                     job.log("WARNING: no installed mod provides: " + ", ".join(missing) +
                             ". Objects from them will be invisible in game until that mod is installed and loaded.")
                 result["needs_mods"] = names
+            if settings.get("sign_mods", True) is not False:
+                try:
+                    result["key"] = build.sign_mod(mod, paths, os.path.join(app_dir, "keys"), settings.get("author") or "", job.log)
+                except Exception as e:
+                    job.log(f"WARNING: the mod could not be signed ({e}). It still works on servers that do not check signatures.")
             result["launcher"] = build.write_launcher(out_dir, mod, mission, paths, cls, extra)
             if proj.get("server_objects"):
                 sp = os.path.join(out_dir, proj["class_name"] + "-server-objects.json")

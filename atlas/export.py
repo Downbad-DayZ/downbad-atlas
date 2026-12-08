@@ -303,8 +303,24 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
     return dict(root=root, world=d_world, data=d_data, source=d_src, class_name=cls_name, prefix=prefix,
                 wrp=wrp_path, tiles=nt * nt, objects=len(world_objects), object_report=object_report,
                 addons=sorted({m.split("\\")[0] for m in original_models}), packs=used_packs,
-                server_objects=server_objects,
+                server_objects=server_objects, buildings=_buildings(plain_objects),
                 models=original_models, brand=bool(brand))
+
+
+def _buildings(objects):
+    """Everything on the map that is not a plant or a rock, as (model, x, y, z, yaw degrees): the server mission
+    lists the ones the loot economy knows."""
+    import math as _m
+    out = []
+    for m, nm in objects:
+        low = str(nm).lower()
+        if any(k in low for k in ("\\plants", "\\tree", "\\bush", "\\rocks", "\\clutter", "trees_", "\\roads")):
+            continue
+        try:
+            out.append((str(nm), float(m[9]), float(m[10]), float(m[11]), _m.degrees(_m.atan2(float(m[6]), float(m[8])))))
+        except (TypeError, IndexError, ValueError):
+            pass
+    return out
 
 
 def _mark_lots(im, lots, size_m, half, label):

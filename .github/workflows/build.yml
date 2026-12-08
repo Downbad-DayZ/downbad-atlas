@@ -35,6 +35,9 @@ jobs:
             exit 1
           }
 
+      - name: Check the server mission writer
+        run: python tests/check_mission.py "${{ runner.temp }}/mission_check"
+
       - name: Build program folder
         run: pyinstaller atlas.spec --noconfirm
 

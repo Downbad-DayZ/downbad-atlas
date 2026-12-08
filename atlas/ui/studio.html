@@ -54,7 +54,7 @@ a{color:#8fd0ff}
 <b>Shapes</b><br>Lake and Mountain: click round the outline. River: click along its course (Brush size sets its width). Airfield: click the two ends of the runway. Enter finishes, Esc cancels. Strength sets how tall a mountain is.<br><br>
 <b>Lock</b><br>Lock roads and lots once you like where they are, so later sculpting never moves them.<br><br>
 <b>Trees and roads</b><br>Trees, bushes and rocks appear when you fly low. Roads are the grey and brown ribbons; poles mark the lots (yellow for major places). Point at a pole to read what it is. Both can be switched off.<br><br>
-<b>Objects</b><br>Search the list at the bottom right, click a model, then click the land to place it. Placed objects show as boxes of the model's true size.<br><br>
+<b>Objects</b><br>Search the list at the bottom right, click a model, then click the land to place it. Models whose editable source file is on the work drive (your own models, before they are packed) show in their true shape. The game's own models and packed mods show as boxes of the model's true size: Bohemia does not allow packed models to be opened.<br><br>
 <b>Building it in</b><br>Save, then click Update on the map in Atlas. Roads, lots and jungle are planned again on your new land.</div>
 <div id="objs" style="position:fixed;right:12px;bottom:12px;width:300px;background:rgba(14,22,30,.9);border:1px solid #2b3a47;border-radius:10px;padding:10px 12px;font-size:12.5px">
   <b>Objects</b> <span id="ocount" style="color:#aebccb"></span><br>
@@ -217,7 +217,20 @@ const ghost=new THREE.Mesh(boxGeo,new THREE.MeshBasicMaterial({color:0xffffff,tr
 function dims(pth){ const m=libBy.get(pth); return m?{w:Math.max(0.3,m[5]-m[2]),h:Math.max(0.3,m[6]-m[3]),l:Math.max(0.3,m[7]-m[4]),cx:(m[5]+m[2])/2,cz:(m[7]+m[4])/2,cat:m[1]}:{w:4,h:3,l:4,cx:0,cz:0,cat:'other'}; }
 function seat(mesh,it){ const d=dims(it.p), k=it.s||1, x=it.x, z=size-it.z, g=Math.max(ground(Math.min(size,Math.max(0,x)),Math.min(size,Math.max(0,z))),-50), a=it.yaw*Math.PI/180;
   mesh.scale.set(d.w*k,d.h*k,d.l*k); mesh.rotation.set(0,-a,0); mesh.position.set(x+(d.cx*Math.cos(a)+d.cz*Math.sin(a))*k, g+(it.off||0)+d.h*k/2, z+(d.cx*Math.sin(a)-d.cz*Math.cos(a))*k); }
-function addMesh(it){ const d=dims(it.p), m=new THREE.Mesh(boxGeo,new THREE.MeshLambertMaterial({color:CATCOL[d.cat]||0xb0aaa0})); m.add(new THREE.LineSegments(edgeGeo,new THREE.LineBasicMaterial({color:0x202020}))); it.mesh=m; seat(m,it); objGroup.add(m); }
+// true shapes: models whose editable source file can be read are drawn as they really are; the rest stay boxes
+const shapes3d=new Map();   // model path -> {geo, edges} | 'none' | 'loading'
+function useShape(it){ const s=shapes3d.get(it.p); if(!s||s==='none'||s==='loading'||!it.mesh) return; it.mesh.geometry=s.geo; it.mesh.children[0].geometry=s.edges; it.mesh.material.side=THREE.DoubleSide; it.mesh.material.flatShading=true; it.mesh.material.needsUpdate=true; }
+async function wantShape(p){ if(shapes3d.has(p)) return; shapes3d.set(p,'loading');
+  try{ const r=await fetch('/api/studio/mesh?p='+encodeURIComponent(p)); if(!r.ok){ shapes3d.set(p,'none'); return; }
+    const buf=await r.arrayBuffer(), dv=new DataView(buf), nv=dv.getUint32(0,true), nt=dv.getUint32(4,true), m=libBy.get(p);
+    if(!m||!nv||!nt){ shapes3d.set(p,'none'); return; }
+    const src=new Float32Array(buf,8,nv*3), pos=new Float32Array(nv*3), w=Math.max(0.3,m[5]-m[2]), h=Math.max(0.3,m[6]-m[3]), l=Math.max(0.3,m[7]-m[4]);
+    // into the unit box the placed object is scaled from (the Studio's north-south axis runs the other way)
+    for(let i=0;i<nv;i++){ pos[i*3]=(src[i*3]-(m[5]+m[2])/2)/w; pos[i*3+1]=(src[i*3+1]-(m[6]+m[3])/2)/h; pos[i*3+2]=-(src[i*3+2]-(m[7]+m[4])/2)/l; }
+    const geo=new THREE.BufferGeometry(); geo.setAttribute('position',new THREE.BufferAttribute(pos,3)); geo.setIndex(new THREE.BufferAttribute(new Uint32Array(buf.slice(8+nv*12,8+nv*12+nt*12)),1)); geo.computeVertexNormals();
+    shapes3d.set(p,{geo,edges:new THREE.EdgesGeometry(geo,35)}); for(const it of items) if(it.p===p) useShape(it);
+  }catch(e){ shapes3d.set(p,'none'); } }
+function addMesh(it){ const d=dims(it.p), m=new THREE.Mesh(boxGeo,new THREE.MeshLambertMaterial({color:CATCOL[d.cat]||0xb0aaa0})); m.add(new THREE.LineSegments(edgeGeo,new THREE.LineBasicMaterial({color:0x202020}))); it.mesh=m; seat(m,it); objGroup.add(m); useShape(it); wantShape(it.p); }
 function reseat(){ for(const it of items) seat(it.mesh,it); }
 function setSel(it){ if(sel&&sel.mesh) sel.mesh.children[0].material.color.set(0x202020); sel=it; if(sel) sel.mesh.children[0].material.color.set(0xffff00); $('ocur').textContent=sel?('Selected: '+sel.p.split('\\').pop()):(cur?('Placing: '+cur.split('\\').pop()):''); }
 function count(){ $('ocount').textContent=items.length?('('+items.length+' placed)'):''; }
@@ -228,6 +241,7 @@ function objFrame(){ ghost.visible=tool==='place'&&!!cur&&!!hit; if(ghost.visibl
 function showList(){ const q=$('osearch').value.trim().toLowerCase().split(/\s+/).filter(Boolean), out=[]; for(const m of lib){ const nm=m[0].toLowerCase(); if(m[1]==='plant'||m[1]==='rock') continue; if(!q.length&&(m[1]==='furniture'||Math.max(m[5]-m[2],m[7]-m[4])<5)) continue; if(q.every(w=>nm.includes(w)||m[1].includes(w))){ out.push(m); if(out.length>=60) break; } }
   $('olist').innerHTML=''; for(const m of out){ const d=document.createElement('div'); d.textContent=m[0].split('\\').pop().replace('.p3d','')+'  ('+m[1]+', '+(m[5]-m[2]).toFixed(0)+' x '+(m[7]-m[4]).toFixed(0)+' m)'; d.title=m[0]; d.onclick=()=>{ cur=m[0].toLowerCase(); setTool('place'); setSel(null); }; $('olist').appendChild(d); } }
 function setTool(t){ tool=t; draft=[]; document.querySelectorAll('#tools button,#shapes button').forEach(x=>x.classList.remove('on')); $('oplace').classList.toggle('on',t==='place'); $('oselect').classList.toggle('on',t==='select'); $('hint').textContent=''; if(t!=='select') setSel(null); else $('ocur').textContent=''; if(t==='place') $('ocur').textContent=cur?('Placing: '+cur.split('\\').pop()):'Pick a model from the list first.'; }
+window.studioView=(x,z,up,back,p)=>{ cam.position.set(x,ground(x,size-z)+up,(size-z)+back); yaw=0; pitch=p||-0.45; };
 window.studioPlace=(p,x,z,yaw)=>{ const it={p:p.toLowerCase(),x,z,off:0,yaw:yaw||0,s:1}; items.push(it); addMesh(it); count(); return {placed:items.length,size:dims(it.p)}; };
 $('oplace').onclick=()=>setTool('place'); $('oselect').onclick=()=>setTool('select'); $('osearch').oninput=showList;
 addEventListener('keydown',e=>{ if(document.activeElement===$('osearch')) return; const k=e.key.toLowerCase(), step=e.shiftKey?1:15;

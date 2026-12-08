@@ -197,6 +197,8 @@ def public_settings(s):
                 output_dir=s.get("output_dir") or os.path.join(APP_DIR, "output"),
                 mod_share=int(s.get("mod_share", 50)), mod_trees=bool(s.get("mod_trees")),
                 bundle_mods=bool(s.get("bundle_mods", not _dirs.FROZEN)), author=s.get("author") or "",
+                sign_mods=s.get("sign_mods", True) is not False, fast_pack=s.get("fast_pack", True) is not False,
+                server_mission=s.get("server_mission", True) is not False,
                 asset_folders=s.get("asset_folders") or "", work_drive=s.get("work_drive") or "P:\\", tools_dir=s.get("tools_dir") or "", game_dir=s.get("game_dir") or "")
 
 
@@ -245,6 +247,14 @@ class Handler(BaseHTTPRequestHandler):
                         for m in lib.get("models") or [] if m.get("min") and m.get("max")]
                 return self._send(dict(models=rows), cache=True)
             return self._send(dict(items=edits.placed(painter._cls(parse_qs(urlparse(self.path).query).get("cls", [""])[0]))))
+        if path == "/api/studio/mesh":
+            from . import meshes
+            st_ = load_settings()
+            rel = parse_qs(urlparse(self.path).query).get("p", [""])[0]
+            data = meshes.mesh_bytes([st_.get("work_drive") or "P:\\", os.path.join(APP_DIR, "mods_src")], rel)
+            if data is None:
+                return self._send(dict(error="no true shape for this model"), 404)
+            return self._send(data, ctype="application/octet-stream", cache=True)
         if path in ("/api/studio/objects", "/api/studio/plan"):
             cls_ = parse_qs(urlparse(self.path).query).get("cls", [""])[0]
             if path.endswith("objects"):
@@ -414,8 +424,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(dict(error="That folder does not exist yet."), 400)
             if path == "/api/settings":
                 s = load_settings()
-                if "bundle_mods" in data:
-                    s["bundle_mods"] = bool(data["bundle_mods"])
+                for k in ("bundle_mods", "sign_mods", "fast_pack", "server_mission"):
+                    if k in data:
+                        s[k] = bool(data[k])
                 if "author" in data:
                     s["author"] = str(data["author"]).strip()[:60]
                 for k in ("model", "output_dir", "work_drive", "tools_dir", "game_dir", "asset_folders"):
@@ -441,13 +452,14 @@ class Handler(BaseHTTPRequestHandler):
                     st = load_settings()
                     out_dir = st.get("output_dir") or os.path.join(APP_DIR, "output")
                     r = dict(r, play=os.path.join(out_dir, "Play-" + os.path.basename(str(data.get("cls") or "")) + ".bat"))
-                if data.get("what") in ("lots", "output") and data.get("cls"):
+                if data.get("what") in ("lots", "output", "mission", "keys") and data.get("cls"):
                     out_dir = load_settings().get("output_dir") or os.path.join(APP_DIR, "output")
                     cls_ = painter._cls(data.get("cls"))
-                    r = dict(r, lots=os.path.join(out_dir, cls_ + "-building-lots.txt"), output=out_dir)
+                    r = dict(r, lots=os.path.join(out_dir, cls_ + "-building-lots.txt"), output=out_dir,
+                             mission=os.path.join(out_dir, "Missions", "dayzOffline." + cls_), keys=os.path.join(APP_DIR, "keys"))
                 if data.get("what") == "roles":
                     r = dict(r, roles=os.path.join(APP_DIR, "library", roles.SHEET))
-                target = {"lots": r.get("lots"), "roles": r.get("roles"), "play": r.get("play"), "launcher": r.get("launcher"), "output": r.get("output"), "project": r.get("project"),
+                target = {"lots": r.get("lots"), "mission": r.get("mission") if data.get("cls") else None, "keys": r.get("keys"), "roles": r.get("roles"), "play": r.get("play"), "launcher": r.get("launcher"), "output": r.get("output"), "project": r.get("project"),
                           "log": r.get("log"), "locations": r.get("locations")}.get(data.get("what"))
                 if target and os.path.exists(target) and hasattr(os, "startfile"):
                     os.startfile(target)  # noqa: only paths this app created

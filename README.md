@@ -31,6 +31,12 @@ Map projects for DayZ Tools are written to `P:\DownBadAtlas\<map>`.
 
 Atlas can place models from mods installed on your PC. By default the finished map loads those mods alongside it. Settings has a switch to copy the models into the map's own mod instead, so players load a single mod. **Only switch that on for mods you made or have the author's permission to repack.** You are responsible for permissions on anything you publish.
 
+## Signing, server mission and fast packing
+
+- **Signing.** Atlas signs each build with a key made in your name and puts the public .bikey in the mod's Keys folder. The private key lives in `C:\DownBadAtlas\keys`. Back it up and never share it.
+- **Server mission.** Each build writes a full server mission to `output\Missions\dayzOffline.<map>`: player spawns, vehicles, infected, animals and loot zones made for your map, with Bohemia's standard loot tables (from your DayZ Server install, or downloaded from Bohemia's public repository; licensed ADPL-SA). Its README explains how to install it and how to export building positions so loot spawns.
+- **Fast packing.** Ground pictures are converted once and reused; an update converts only what changed. Switch it off in Settings to use the standard DayZ Tools packer.
+
 ## Optional: Anthropic API key
 
 Without a key, Atlas reads counts and simple wording from your map description. With your own Anthropic API key (Settings), it understands detailed descriptions. The key is stored only in `settings.json` in your data folder and is sent only to Anthropic.

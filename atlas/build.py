@@ -237,7 +237,162 @@ def _run(cmd, log, cwd=None):
     return p.returncode, "\n".join(lines)
 
 
-def pack(project, paths, out_dir, mod_name, log, author=""):
+_TOOLS = {}
+
+
+def find_tool(tools_dir, exe):
+    """Full path of one of DayZ Tools' programs (they have moved between versions, so the Bin folder is searched)."""
+    key = (tools_dir, exe.lower())
+    if key not in _TOOLS:
+        hit = ""
+        for dp, _, files in os.walk(os.path.join(tools_dir or "", "Bin")):
+            for f in files:
+                if f.lower() == exe.lower():
+                    hit = os.path.join(dp, f)
+                    break
+            if hit:
+                break
+        _TOOLS[key] = hit
+    return _TOOLS[key]
+
+
+def _file_hash(path):
+    import hashlib
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def fast_pack_data(project, paths, dest, cache_dir, log, progress=lambda f: None):
+    """Packs the map's ground textures without converting what has not changed.
+
+    DayZ Tools' packer converts every ground picture on every build, which is most of the time a build takes.
+    Here each picture is converted once (several at a time), the result is kept, and on later builds only pictures
+    whose content changed are converted again. The file is then written directly. Returns True when it worked;
+    False means the caller should use the standard packer instead."""
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+    conv = find_tool(paths.get("tools"), "ImageToPAA.exe")
+    if not conv:
+        log("Fast packing: ImageToPAA was not found in DayZ Tools, so the standard packer is used.")
+        return False
+    src = project["data"]
+    os.makedirs(cache_dir, exist_ok=True)
+    man_path = os.path.join(cache_dir, "converted.json")
+    try:
+        with open(man_path) as f:
+            man = json.load(f)
+    except (OSError, ValueError):
+        man = {}
+    pics, others = [], []
+    for dp, _, files in os.walk(src):
+        for fn in sorted(files):
+            full = os.path.join(dp, fn)
+            rel = os.path.relpath(full, src).replace("/", "\\")
+            low = fn.lower()
+            if low.endswith((".png", ".tga")):
+                pics.append((rel, full))
+            elif not low.endswith((".lst", ".paa.part")):
+                others.append((rel, full))
+    todo, keep = [], {}
+    for rel, full in pics:
+        h = _file_hash(full)
+        out = os.path.join(cache_dir, rel.rsplit(".", 1)[0].replace("\\", "__") + ".paa")
+        keep[rel] = (h, out)
+        if man.get(rel) != h or not os.path.isfile(out) or os.path.getsize(out) == 0:
+            todo.append((rel, full, out))
+    log(f"Fast packing: {len(pics):,} ground pictures, {len(todo):,} changed since the last build"
+        + ("." if todo else ": nothing to convert."))
+    flags = 0x08000000 if sys.platform == "win32" else 0
+    done = [0]
+
+    def one(item):
+        rel, full, out = item
+        try:
+            if os.path.isfile(out):
+                os.remove(out)
+            r = subprocess.run([conv, full, out], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                               creationflags=flags, timeout=600)
+            ok = os.path.isfile(out) and os.path.getsize(out) > 0
+            err = "" if ok else (r.stdout or b"").decode("latin-1", "replace")[-200:].strip()
+        except (OSError, subprocess.SubprocessError) as e:
+            ok, err = False, str(e)
+        done[0] += 1
+        if done[0] % 25 == 0:
+            progress(done[0] / max(1, len(todo)))
+        return rel, ok, err
+    if todo:
+        with ThreadPoolExecutor(max_workers=max(2, min(8, (os.cpu_count() or 4) - 1))) as ex:
+            results = list(ex.map(one, todo))
+        bad = [(rel, err) for rel, ok, err in results if not ok]
+        for rel, ok, _ in results:
+            if ok:
+                man[rel] = keep[rel][0]
+        with open(man_path, "w") as f:
+            json.dump(man, f)
+        if bad:
+            log(f"Fast packing: {len(bad)} pictures could not be converted (first: {bad[0][0]}: {bad[0][1] or 'no output'}). "
+                "The standard packer is used instead.")
+            return False
+    entries = []
+    for rel, full in others:
+        with open(full, "rb") as f:
+            blob = f.read()
+        if rel.lower().endswith((".rvmat", ".cpp", ".hpp", ".cfg")):
+            text = blob.decode("latin-1")
+            text = re.sub(r'\.(png|tga)"', '.paa"', text, flags=re.I)
+            blob = text.encode("latin-1")
+        entries.append((rel.lower().encode("latin-1"), 0, 0, 0, 0, blob))
+    for rel, (h, out) in keep.items():
+        with open(out, "rb") as f:
+            entries.append(((rel.rsplit(".", 1)[0] + ".paa").lower().encode("latin-1"), 0, 0, 0, 0, f.read()))
+    entries.sort(key=lambda e: e[0])
+    prefix = f"{project['prefix']}\\data".encode("latin-1")
+    write_pbo(dest + ".part", [(b"prefix", prefix)], entries)
+    os.replace(dest + ".part", dest)
+    log(f"Fast packing: wrote the data file with {len(entries):,} files.")
+    return True
+
+
+def sign_mod(mod_dir, paths, key_dir, author, log):
+    """Signs every file of the mod with this PC's own key, so servers that check signatures accept it. The key
+    pair is made once and kept in the Atlas data folder; the public half is copied into the mod's Keys folder."""
+    create, sign = find_tool(paths.get("tools"), "DSCreateKey.exe"), find_tool(paths.get("tools"), "DSSignFile.exe")
+    if not (create and sign):
+        log("Signing: DSCreateKey and DSSignFile were not found in DayZ Tools, so the mod is not signed.")
+        return None
+    name = re.sub(r"[^A-Za-z0-9_]", "", str(author or "").replace(" ", "_"))[:32] or "AtlasMaps"
+    os.makedirs(key_dir, exist_ok=True)
+    private, public = os.path.join(key_dir, name + ".biprivatekey"), os.path.join(key_dir, name + ".bikey")
+    if not (os.path.isfile(private) and os.path.isfile(public)):
+        code, _ = _run([create, name], lambda m: None, cwd=key_dir)
+        if not (os.path.isfile(private) and os.path.isfile(public)):
+            log(f"Signing: the key could not be created (DSCreateKey returned {code}), so the mod is not signed.")
+            return None
+        log(f"Signing: made a new key called {name}. It is kept in {key_dir}. Back that folder up and never share the "
+            ".biprivatekey file: whoever has it can sign mods as you.")
+    addons = os.path.join(mod_dir, "Addons")
+    n = 0
+    for f in sorted(os.listdir(addons)):
+        if f.lower().endswith(".bisign"):
+            os.remove(os.path.join(addons, f))
+    for f in sorted(os.listdir(addons)):
+        if f.lower().endswith(".pbo"):
+            _run([sign, private, os.path.join(addons, f)], lambda m: None, cwd=addons)
+            if any(g.lower().startswith(f.lower() + ".") and g.lower().endswith(".bisign") for g in os.listdir(addons)):
+                n += 1
+            else:
+                log(f"Signing: {f} could not be signed.")
+    keys = os.path.join(mod_dir, "Keys")
+    os.makedirs(keys, exist_ok=True)
+    shutil.copyfile(public, os.path.join(keys, name + ".bikey"))
+    log(f"Signing: {n} files signed with the key {name}. Servers need {name}.bikey (in the mod's Keys folder) in their keys folder.")
+    return name
+
+
+def pack(project, paths, out_dir, mod_name, log, author="", fast_cache=None, progress=lambda f: None):
     """Packs world and data with Addon Builder (binarize on). Returns the mod folder."""
     if sys.platform != "win32":
         raise RuntimeError("Packing needs Windows with DayZ Tools installed.")
@@ -253,6 +408,22 @@ def pack(project, paths, out_dir, mod_name, log, author=""):
     results = {}
     for part in ("data", "world"):
         src = project[part]
+        if part == "data" and fast_cache:
+            dest = os.path.join(addons, f"{cls}_{part}.pbo")
+            try:
+                fast = fast_pack_data(project, paths, dest, fast_cache, log, progress)
+            except Exception as e:
+                log(f"Fast packing stopped ({e}). The standard packer is used instead.")
+                fast = False
+            if fast:
+                names = [x.lower() for x in list_pbo(dest)]
+                results[part] = names
+                paa = sum(1 for x in names if x.endswith(".paa"))
+                rv = sum(1 for x in names if x.endswith(".rvmat"))
+                log(f"data: {os.path.getsize(dest) / 1048576:.1f} MB, {len(names)} files ({paa} textures, {rv} ground materials)")
+                if rv == 0 or paa == 0:
+                    raise RuntimeError("The data file came out without textures or ground materials; the map would crash on load.")
+                continue
         staging = os.path.join(out_dir, "_packed", part)
         shutil.rmtree(staging, ignore_errors=True)
         os.makedirs(staging, exist_ok=True)
