@@ -247,7 +247,7 @@ def learn_lean(path, n_objects, arc, log, arc_head=None):
             f.write(f"{built_no} {measured_on}")
     except OSError:
         pass
-    got, tilt, rise = 0, [], []
+    got, odd, tilt, rise = 0, 0, [], []
     for i, r in enumerate(arc):
         b = r.get("b") or []
         if len(b) != 12 or not np.isfinite(prev[i]).all():
@@ -259,18 +259,24 @@ def learn_lean(path, n_objects, arc, log, arc_head=None):
             L = _rot(b) @ np.linalg.inv(_rot(s))
         except np.linalg.LinAlgError:
             continue
-        ang = math.degrees(math.acos(max(-1.0, min(1.0, (float(np.trace(L)) - 1.0) / 2.0))))
-        if ang > 40.0 or abs(float(np.linalg.det(L)) - 1.0) > 0.05:
-            continue
+        # What the game does turns out to be a slant, not a turn: the piece keeps its footprint and its uprights
+        # stay upright, but it is slanted up or down along the land (how fences follow a hill), and its height is
+        # set again from the land under it. L holds the slant, dy the change of height.
+        dev = float(np.abs(L - np.eye(3)).max())
         dy = float(b[10] - s[10])
-        if ang < 0.02 and abs(dy) < 0.005:
-            lean.pop(i, None)          # the game left this one exactly as written
-        else:
-            lean[i] = (L, dy)
+        if dev > 1.2 or abs(float(np.linalg.det(L)) - 1.0) > 0.05:
+            continue
         got += 1
+        if dev < 0.0005:
+            lean.pop(i, None)          # the game left this one as written (a height difference alone means the
+            continue                   # wrong copy was matched, e.g. the same piece stacked twice: not used)
+        if abs(dy) > 1.0:
+            odd += 1
+            lean.pop(i, None)
+            continue
+        lean[i] = (L, dy)
         want = r["x"]
-        tilt.append(math.degrees(math.acos(max(-1.0, min(1.0, float(np.dot(b[3:6], want[3:6]) /
-                                                                  (np.linalg.norm(b[3:6]) * np.linalg.norm(want[3:6]) or 1.0)))))))
+        tilt.append(dev)
         rise.append(abs(float(b[10] - want[10])))
     if got:
         idx = sorted(lean)
@@ -280,10 +286,10 @@ def learn_lean(path, n_objects, arc, log, arc_head=None):
                      dy=np.asarray([lean[i][1] for i in idx], np.float64))
         except OSError:
             pass
-        log(f"Edits: {os.path.basename(path)[:-4]}: {got:,} built-in objects were measured in the game. Before this build they "
-            f"were off from the editor by {float(np.median(tilt)):.2f} degrees of tilt and {100 * float(np.median(rise)):.1f} cm of "
-            f"height on average (worst {max(tilt):.1f} degrees, {100 * max(rise):.0f} cm). {len(lean):,} of them are leaned by the "
-            "game; that is now undone piece by piece.")
+        log(f"Edits: {os.path.basename(path)[:-4]}: {got:,} built-in objects over sloping land were measured in the game. "
+            f"The game slants {len(lean):,} of them along the land and resets their height; that is now undone piece by piece, "
+            "so they come out as they stand in the editor."
+            + (f" {odd:,} gave readings that make no sense and are built in as saved." if odd else ""))
     return lean
 
 
