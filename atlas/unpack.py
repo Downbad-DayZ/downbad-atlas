@@ -525,7 +525,9 @@ def bundle_models(models, game, addons_dir, cls, log=print, brand=False):
         a = lead + k
         return (text[:a] + rename[old_top] + text[a + len(old_top):]).encode("latin-1")
 
-    tops, blobs = {}, {}
+    from . import odol as _odol
+    tops, blobs, marked = {}, {}, []
+    placed_set = {m.lower().lstrip("\\") for m in models}
     for path, src in need.items():
         top, rel = path.split("\\", 1)
         new_top = rename.get(top, top)
@@ -542,6 +544,12 @@ def bundle_models(models, game, addons_dir, cls, log=print, brand=False):
             if len(changed) != len(data):
                 raise RuntimeError(f"renaming changed the size of {path}")
             blobs[(new_top, rel)] = changed
+        if path in parts_of and path in placed_set:
+            # put together from attached models: the game only does that on a map for a model marked as a building
+            fixed = _odol.as_building(blobs.get((new_top, rel)) or _read_entry(src))
+            if fixed is not None:
+                blobs[(new_top, rel)] = fixed
+                marked.append(path)
     total = 0
     for top, items in tops.items():
         total += _write_pbo(os.path.join(addons_dir, f"{cls}_x_{top}.pbo"), top, items,
@@ -561,6 +569,10 @@ def bundle_models(models, game, addons_dir, cls, log=print, brand=False):
             f"{len(all_parts) - len(lost_parts)} attached models now travel with the map."
             + (f" WARNING: {len(lost_parts)} could not be found in any installed mod, so parts of those objects will "
                f"be missing: {', '.join(lost_parts[:6])}" if lost_parts else ""))
+    if marked:
+        log(f"Mod objects: {len(marked)} of those were not marked as buildings by their makers, so the game would "
+            "have drawn them on the map without their attached models. The map's copies are now marked: "
+            + ", ".join(sorted(m.split("\\")[-1] for m in marked)[:12]) + (" ..." if len(marked) > 12 else ""))
     # textures a copied model names that no installed mod has: these are what show up plain grey in game
     lost_tex = sorted(m for m in missing if m.endswith(".paa") and m not in placed)
     return total, lost_models, sorted(tops), lost_tex

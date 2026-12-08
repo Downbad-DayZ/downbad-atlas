@@ -498,6 +498,53 @@ def header(data):
     return v, res, starts
 
 
+def as_building(data):
+    """A model the game should treat as a building when it is part of a map, or None when it already is one (or
+    cannot be read). A model says near its start what kind of thing it is. Left empty, the game draws it on a map
+    as a plain shape and leaves out the models attached to it; "house" makes it put them together, as it does
+    when the object is placed by hand. The word is slipped in and the addresses that follow are moved along."""
+    try:
+        v = struct.unpack_from("<i", data, 4)[0]
+        if data[:4] != b"ODOL" or not MIN_VERSION <= v <= MAX_VERSION:
+            return None
+        r = _R(data, 8, v)
+        if v >= 59:
+            r.u32()
+        if v >= 58:
+            r.z()
+        n = r.i32()
+        if not 0 < n <= 64:
+            return None
+        r.skip(4 * n)
+        seen, plain = [], r.z
+
+        def z():
+            at = r.p
+            s = plain()
+            seen.append((at, s))
+            return s
+        r.z = z
+        _model_info(r, v, n)
+        r.z = plain
+        if len(seen) < 2:
+            return None
+        at, kind = seen[-2]                   # the kind of thing, then how it breaks
+        if kind != "" or data[at] != 0:
+            return None
+        if r.u8():
+            _skip_animations(r, v)
+        table = r.p
+        addr = list(struct.unpack_from(f"<{2 * n}I", data, table))
+        if any(a > len(data) or a <= table for a in addr) or max(addr) != len(data):
+            return None
+        word = b"house"
+        out = bytearray(data[:at] + word + data[at:])
+        struct.pack_into(f"<{2 * n}I", out, table + len(word), *[a + len(word) for a in addr])
+        return bytes(out)
+    except (BadModel, struct.error, IndexError, ValueError):
+        return None
+
+
 def read_shape(data, max_faces=2500):
     """The shape to draw: the most detailed visual level that stays under max_faces triangles (so a town of
     thousands of objects stays smooth), else the simplest one. Returns (points, triangles, texture index per
