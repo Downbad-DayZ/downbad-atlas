@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<territory-type>
+    <territory color="4278190080">
+        <zone name="Zone_Hare" smin="0" smax="0" dmin="0" dmax="0" x="4470.0" z="610.0" r="95.9"/>
+        <zone name="Zone_Hare" smin="0" smax="0" dmin="0" dmax="0" x="4770.0" z="580.0" r="101.7"/>
+        <zone name="Zone_Hare" smin="0" smax="0" dmin="0" dmax="0" x="4140.0" z="670.0" r="65.1"/>
+    </territory>
+    <territory color="4281825713">
+        <zone name="Zone_Hare" smin="0" smax="0" dmin="0" dmax="0" x="1830.0" z="2410.0" r="62.1"/>
+        <zone name="Zone_Hare" smin="0" smax="0" dmin="0" dmax="0" x="2070.0" z="2530.0" r="66.6"/>
+        <zone name="Zone_Hare" smin="0" smax="0" dmin="0" dmax="0" x="1620.0" z="2560.0" r="87.4"/>
+    </territory>
+</territory-type>

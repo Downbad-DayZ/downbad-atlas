@@ -11,7 +11,7 @@ import numpy as np
 from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 
-VERSION = "1.1.3"
+VERSION = "1.2"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
@@ -261,7 +261,7 @@ def pending_changes(settings, cls):
             try:
                 with open(path, encoding="utf-8") as f:
                     d = json.load(f)
-                d = d.get("items", d) if isinstance(d, dict) else d
+                d = d.get("items", d) if isinstance(d, dict) and "items" in d else d
                 return json.dumps(d or [], sort_keys=True)
             except (OSError, ValueError):
                 return "[]"
@@ -271,6 +271,16 @@ def pending_changes(settings, cls):
             out.append("lakes, rivers, mountains or airfields drawn in the Studio")
         if _content(placed) != _content(placed[:-5] + "_built.json"):
             out.append("objects placed in the Studio")
+        fixes = os.path.join(_dirs.DATA_DIR, "Edits", cls, "studio_changes.json")
+        if _content(fixes) != _content(fixes[:-5] + "_built.json"):
+            out.append("hand fixes to editor objects")
+        try:
+            built_at = os.path.getmtime(os.path.join(settings.get("work_drive") or "P:\\", "DownBadAtlas", cls, "source", "heightmap.asc"))
+            from . import edits as _edits
+            if any(os.path.getmtime(f) > built_at + 2 for f in _edits.files(cls)):
+                out.append("new or changed editor files")
+        except OSError:
+            pass
     except Exception:
         pass
     return out

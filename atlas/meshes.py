@@ -1,7 +1,5 @@
-"""True shapes for the 3D Studio, read from editable model files (MLOD, the format Object Builder saves).
-
-Packed game models (ODOL: everything in the game's own data and most downloaded mods) are deliberately not
-decoded: Bohemia does not allow them to be unpacked, so those stay as boxes of the model's true size."""
+"""True shapes for the 3D Studio: editable model files (MLOD, the format Object Builder saves) and packed ones
+(ODOL: the game's own data and most mods, read for display only by odol.py)."""
 import os
 import struct
 
@@ -87,17 +85,90 @@ def model_mesh(path):
     return pts.astype("<f4"), np.asarray(tris, dtype="<u4")
 
 
-def mesh_bytes(roots, rel):
-    """What the Studio downloads: two counts, the points, then the triangles. None when there is no true shape."""
+_COLOURS = {}
+
+
+def _tex_colour(roots, tex):
+    """Average colour of a texture, looked up on the work drive. None when it cannot be found."""
+    from . import odol
+    key = str(tex or "").lower().lstrip("\\")
+    if not key or key.startswith("#"):
+        return None
+    if key not in _COLOURS:
+        c = None
+        for root in roots:
+            c = odol.paa_average(os.path.join(root, *key.split("\\")))
+            if c:
+                break
+        _COLOURS[key] = c
+    return _COLOURS[key]
+
+
+def shape(roots, rel, max_faces=1400):
+    """(points, triangles, colour per triangle or None, kind) for a model path, or None."""
+    from . import odol
     rel = str(rel or "").replace("/", "\\").lstrip("\\")
     if ".." in rel or not rel.lower().endswith(".p3d"):
         return None
     for root in roots:
         path = os.path.join(root, *rel.split("\\"))
-        if os.path.isfile(path):
-            m = model_mesh(path)
-            if m is None:
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "rb") as f:
+                d = f.read()
+        except OSError:
+            return None
+        if d[:4] == b"ODOL":
+            try:
+                pts, tris, ft, textures, _v = odol.read_shape(d, max_faces)
+            except Exception:
                 return None
-            pts, tris = m
-            return struct.pack("<2I", len(pts), len(tris)) + pts.tobytes() + tris.tobytes()
+            cols = np.full((len(tris), 3), 150, np.uint8)
+            for ti, name in enumerate(textures):
+                c = _tex_colour(roots, name)
+                if c:
+                    cols[ft == ti] = c
+            return pts.astype("<f4"), tris.astype("<u4"), cols, "packed"
+        m = model_mesh(path)
+        if m is None:
+            return None
+        return m[0], m[1], None, "source"
     return None
+
+
+def mesh_bytes(roots, rel, cache_dir=None):
+    """What the Studio downloads: point count, triangle count, the points, the triangles, then (for packed models)
+    one colour per triangle. None when there is no true shape. Kept on disk so each model is read once."""
+    import hashlib
+    cache = None
+    if cache_dir:
+        stamp = ""
+        for root in roots:
+            p = os.path.join(root, *str(rel or "").replace("/", "\\").lstrip("\\").split("\\"))
+            if os.path.isfile(p):
+                stamp = f"{os.path.getmtime(p):.0f}:{os.path.getsize(p)}"
+                break
+        if not stamp:
+            return None
+        cache = os.path.join(cache_dir, hashlib.sha1(f"3|{str(rel).lower()}|{stamp}".encode()).hexdigest() + ".bin")
+        try:
+            with open(cache, "rb") as f:
+                got = f.read()
+            return got or None
+        except OSError:
+            pass
+    got = shape(roots, rel)
+    out = b""
+    if got:
+        pts, tris, cols, _ = got
+        out = struct.pack("<2I", len(pts), len(tris)) + pts.tobytes() + tris.tobytes() + (cols.tobytes() if cols is not None else b"")
+    if cache:
+        try:
+            os.makedirs(cache_dir, exist_ok=True)
+            with open(cache + ".part", "wb") as f:
+                f.write(out)
+            os.replace(cache + ".part", cache)
+        except OSError:
+            pass
+    return out or None

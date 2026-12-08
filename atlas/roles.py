@@ -135,7 +135,8 @@ def summary(library, roles):
     for m in library.get("models", []):
         if m.get("src") == "vanilla" or m["p"] not in roles:
             continue
-        s = out.setdefault(m["src"], dict(name=m["src"], prefix=mod_of(m["p"]), total=0, auto=0, by_role={}))
+        src = m.get("src") or mod_of(m["p"]) or "other"
+        s = out.setdefault(src, dict(name=src, prefix=mod_of(m["p"]), total=0, auto=0, by_role={}))
         r = roles[m["p"]]
         s["total"] += 1
         s["by_role"][r] = s["by_role"].get(r, 0) + 1

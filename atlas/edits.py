@@ -114,6 +114,38 @@ def on_slope(pos, yaw_deg, scale, ground, lift=0.0, reach=2.5):
     return tuple(float(v) for v in np.concatenate([side * sc, up * sc, fwd * sc, p]))
 
 
+def overrides_file(cls):
+    return os.path.join(EDITS_DIR, cls, "studio_changes.json")
+
+
+def overrides(cls):
+    """Small fixes made in the 3D Studio to objects that came from editor files: {"file.dze#index": change}, where a
+    change is {"del": 1} or {"pos": [x, y, z], "yaw": degrees}. The editor files themselves are never altered."""
+    import json
+    try:
+        with open(overrides_file(cls), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_overrides(cls, changes):
+    import json
+    keep = {}
+    for k, c in (changes or {}).items():
+        if not isinstance(c, dict) or "#" not in str(k):
+            continue
+        if c.get("del"):
+            keep[str(k)] = dict({"del": 1})
+        elif isinstance(c.get("pos"), list) and len(c["pos"]) == 3:
+            keep[str(k)] = dict(pos=[round(float(v), 3) for v in c["pos"]], yaw=round(float(c.get("yaw") or 0.0), 3))
+    os.makedirs(os.path.dirname(overrides_file(cls)), exist_ok=True)
+    with open(overrides_file(cls), "w", encoding="utf-8") as f:
+        json.dump(keep, f)
+    return len(keep)
+
+
 def files(cls):
     os.makedirs(EDITS_DIR, exist_ok=True)
     out = []
@@ -165,7 +197,9 @@ def save_placed(cls, items):
 def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=None, follow=True):
     """Everything from the edit files of this map: objects for the map file, discs the forest must keep out of,
     trees the editor removed, and the leftovers for the server."""
-    out = dict(objects=[], clear=[], deleted=[], server=[], files=0)
+    out = dict(objects=[], clear=[], deleted=[], server=[], files=0, ids=[], yaws=[])
+    changes = overrides(cls)
+    changed = removed = 0
     models = (library or {}).get("models") or []
     by_stem, size = {}, {}
     for m in models:
@@ -191,9 +225,18 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
         # pieces that follow the slope: how far above the land each model's own origin sits, measured on the
         # pieces that already lie on level ground in this file
         lift, laid, ready = {}, 0, []
-        for t, pos, ori, sc in data["objects"]:
+        base = os.path.basename(path)
+        for n_obj, (t, pos, ori, sc) in enumerate(data["objects"]):
             if len(pos) != 3 or len(ori) != 3:
                 continue
+            ch = changes.get(f"{base}#{n_obj}")
+            exact = False
+            if ch:
+                if ch.get("del"):
+                    removed += 1
+                    continue
+                pos, ori, exact = list(ch["pos"]), [float(ch.get("yaw") or 0.0), ori[1], ori[2]], True
+                changed += 1
             low = t.lower()
             model = None
             if low.endswith(".p3d"):
@@ -222,23 +265,28 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
                                           ypr=[round(float(v), 3) for v in ori], scale=round(float(sc or 1.0), 3),
                                           enableCEPersistency=0))
                 continue
-            ready.append((model, pos, ori, sc))
+            ready.append((model, pos, ori, sc, f"{base}#{n_obj}", exact))
             baked += 1
             if not any(k in model for k in NO_CLEAR):
                 r = float(np.clip(0.5 * size.get(model, 5.0) * (sc or 1.0) * 0.9, 1.5, 30.0))
                 out["clear"].append((float(pos[0]), float(pos[2]), r))
         if ground and follow:
             seen = {}
-            for model, pos, ori, sc in ready:
+            for model, pos, ori, sc, _id, exact in ready:
                 if follows_slope(model, work_drive):
-                    seen.setdefault(model, []).append(float(pos[1]) - float(ground(float(pos[0]), float(pos[2]))))
+                    seen.setdefault(model, [])
+                    if not exact:
+                        seen[model].append(float(pos[1]) - float(ground(float(pos[0]), float(pos[2]))))
             lift = {m: float(np.median([d for d in v if abs(d) < 0.6] or [0.0])) for m, v in seen.items()}
-        for model, pos, ori, sc in ready:
-            if model in lift:
-                out["objects"].append((on_slope(pos, ori[0], sc, ground, lift[model]), model))
+        for model, pos, ori, sc, oid, exact in ready:
+            if model in lift:      # a piece moved by hand in the Studio keeps the height above the land it was given
+                up = float(pos[1]) - float(ground(float(pos[0]), float(pos[2]))) if exact else lift[model]
+                out["objects"].append((on_slope(pos, ori[0], sc, ground, up), model))
                 laid += 1
             else:
                 out["objects"].append((matrix(pos, ori, sc), model))
+            out["ids"].append(oid)
+            out["yaws"].append(float(ori[0]))
         for t, pos in data["deleted"]:
             if len(pos) == 3:
                 out["deleted"].append((float(pos[0]), float(pos[2])))
@@ -247,6 +295,9 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
                 "laid along the slope of the land, the way the editor shows them.")
         log(f"Edits: {baked:,} objects from {os.path.basename(path)} are built into the map"
             + (f", {len(data['deleted'])} trees it removed are left out" if data["deleted"] else "") + ".")
+    if changed or removed:
+        log(f"Studio: {changed:,} editor objects moved and {removed:,} removed by hand are applied.")
+    out["edit_count"] = len(out["objects"])      # objects after this point are the Studio's own
     low_y = {str(m.get("p", "")).lower(): float(m["min"][1]) for m in models if m.get("min")}
     mine = 0
     for i in placed(cls):       # objects placed in the 3D Studio stand on the land as it is in this build

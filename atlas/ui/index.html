@@ -237,7 +237,7 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
   <ul><li><b>Raise, Lower, Smooth, Flatten, Roughen:</b> pick one, then hold the left mouse button on the land.</li>
   <li><b>Lake, River, Mountain, Airfield:</b> click points on the land, then press <span class="k">Enter</span>. These are available on maps planned by Atlas.</li>
   <li><b>Objects:</b> search for a model, then click the land to place it.</li>
-  <li>Your own models show in their true shape when their editable source file is on the work drive. The game's models and packed mods show as boxes of the right size.</li>
+  <li><b>Editor files:</b> everything baked in from your builders' editor files is drawn in the Studio where the next update will put it, in its true shape, as you fly near it. Use <b>Select and move</b> for small fixes: drag a piece, turn it, raise or lower it, or remove it. The editor file is never changed; the fixes are kept beside it and applied on every update. Towns are still best built in the game editor; this is for checking and touching up.</li>
   <li>Press <b>Save changes</b>. Saving does not change the game yet: go back to Atlas and press <b>Update</b> on the map.</li>
   <li>When the roads and lots are where you want them, press <b>Lock roads and lots</b> so later changes to the land never move them. Do this before anyone starts building on the map.</li></ul>
 
@@ -250,7 +250,7 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
   <h3>8. Hand the map to your builders</h3>
   <ol><li>The finished mod is the folder starting with <b>@Atlas_</b> in the output folder. Give it to your builders, or publish it to the Workshop as unlisted so they can subscribe.</li>
   <li>They load it in a DayZ editor together with the editor's own mods, and build towns and bases on the flat lots. The <b>Building lots</b> list tells them where each lot is and what it is meant for.</li>
-  <li>Their work is saved as editor files (for example .dze) and loaded by your server's mission, not baked into the map. That keeps the map small and lets builders keep working after release.</li></ol>
+  <li>Their work is saved as editor files (.dze). You can load those on the server through its mission, or bake finished ones into the map: put the .dze files in the <b>Edits</b> folder inside the Atlas data folder, in a folder named after the map, and press Update. Baked objects are part of the map, get loot without the in-game export, and show in the 3D Studio. Do not also load a baked file on the server, or everything in it is doubled.</li></ol>
   <p>Once people are building on the map, avoid changing the land under their work. Lock the roads and lots, and sculpt only where nothing is built.</p>
 
   <h3>9. Publish to the Steam Workshop</h3>

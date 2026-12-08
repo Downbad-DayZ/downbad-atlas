@@ -246,15 +246,42 @@ class Handler(BaseHTTPRequestHandler):
                 rows = [[m["p"], m.get("cat") or "other"] + [round(float(v), 2) for v in list(m["min"]) + list(m["max"])]
                         for m in lib.get("models") or [] if m.get("min") and m.get("max")]
                 return self._send(dict(models=rows), cache=True)
-            return self._send(dict(items=edits.placed(painter._cls(parse_qs(urlparse(self.path).query).get("cls", [""])[0]))))
+            cls_ = painter._cls(parse_qs(urlparse(self.path).query).get("cls", [""])[0])
+            return self._send(dict(items=edits.placed(cls_), changes=edits.overrides(cls_)))
         if path == "/api/studio/mesh":
             from . import meshes
             st_ = load_settings()
             rel = parse_qs(urlparse(self.path).query).get("p", [""])[0]
-            data = meshes.mesh_bytes([st_.get("work_drive") or "P:\\", os.path.join(APP_DIR, "mods_src")], rel)
+            data = meshes.mesh_bytes([st_.get("work_drive") or "P:\\", os.path.join(APP_DIR, "mods_src")], rel,
+                                     os.path.join(APP_DIR, "cache", "shapes"))
             if data is None:
                 return self._send(dict(error="no true shape for this model"), 404)
             return self._send(data, ctype="application/octet-stream", cache=True)
+        if path == "/api/studio/baked":
+            cls_ = parse_qs(urlparse(self.path).query).get("cls", [""])[0]
+            try:
+                return self._send(studio.baked(load_settings(), cls_, assets.load(APP_DIR)), ctype="application/octet-stream")
+            except (OSError, ValueError) as e:
+                return self._send(dict(error=str(e)), 400)
+        if path == "/api/studio/shapetest":
+            # a health check: how many of the library's models can be drawn in their true shape
+            import random
+            import time as _t
+            from . import meshes
+            st_ = load_settings()
+            lib = (assets.load(APP_DIR) or {}).get("models") or []
+            n = max(1, min(400, int(parse_qs(urlparse(self.path).query).get("n", ["120"])[0])))
+            pick = random.Random(7).sample(lib, min(n, len(lib)))
+            ok, bad, t0, vers = 0, [], _t.time(), {}
+            roots = [st_.get("work_drive") or "P:\\", os.path.join(APP_DIR, "mods_src")]
+            for m in pick:
+                got = meshes.shape(roots, m["p"])
+                if got:
+                    ok += 1
+                    vers[got[3]] = vers.get(got[3], 0) + 1
+                elif len(bad) < 25:
+                    bad.append(m["p"])
+            return self._send(dict(tried=len(pick), drawn=ok, kinds=vers, seconds=round(_t.time() - t0, 1), not_drawn=bad))
         if path in ("/api/studio/objects", "/api/studio/plan"):
             cls_ = parse_qs(urlparse(self.path).query).get("cls", [""])[0]
             if path.endswith("objects"):
@@ -322,6 +349,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.headers.get("Host", "").split(":")[0] not in ("127.0.0.1", "localhost"):
             return self._send(dict(error="forbidden"), 403)
+        if self.path.startswith("/api/studio/changes"):
+            try:
+                cls = painter._cls(parse_qs(urlparse(self.path).query).get("cls", [""])[0])
+                return self._send(dict(ok=True, saved=edits.save_overrides(cls, self._body().get("changes"))))
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                return self._send(dict(error=str(e)), 400)
         if self.path.startswith("/api/studio/placed"):
             try:
                 cls = painter._cls(parse_qs(urlparse(self.path).query).get("cls", [""])[0])

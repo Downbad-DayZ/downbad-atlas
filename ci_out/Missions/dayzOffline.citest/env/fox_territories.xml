@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<territory-type>
+    <territory color="4278190080">
+        <zone name="Zone_fox" smin="0" smax="0" dmin="0" dmax="0" x="2490.0" z="970.0" r="79.0"/>
+        <zone name="Zone_fox" smin="0" smax="0" dmin="0" dmax="0" x="2610.0" z="1180.0" r="95.7"/>
+        <zone name="Zone_fox" smin="0" smax="0" dmin="0" dmax="0" x="2760.0" z="670.0" r="60.4"/>
+    </territory>
+    <territory color="4281825713">
+        <zone name="Zone_fox" smin="0" smax="0" dmin="0" dmax="0" x="2220.0" z="4510.0" r="105.6"/>
+        <zone name="Zone_fox" smin="0" smax="0" dmin="0" dmax="0" x="2100.0" z="4120.0" r="67.3"/>
+        <zone name="Zone_fox" smin="0" smax="0" dmin="0" dmax="0" x="2280.0" z="4120.0" r="109.5"/>
+    </territory>
+</territory-type>

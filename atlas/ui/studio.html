@@ -54,11 +54,12 @@ a{color:#8fd0ff}
 <b>Shapes</b><br>Lake and Mountain: click round the outline. River: click along its course (Brush size sets its width). Airfield: click the two ends of the runway. Enter finishes, Esc cancels. Strength sets how tall a mountain is.<br><br>
 <b>Lock</b><br>Lock roads and lots once you like where they are, so later sculpting never moves them.<br><br>
 <b>Trees and roads</b><br>Trees, bushes and rocks appear when you fly low. Roads are the grey and brown ribbons; poles mark the lots (yellow for major places). Point at a pole to read what it is. Both can be switched off.<br><br>
-<b>Objects</b><br>Search the list at the bottom right, click a model, then click the land to place it. Models whose editable source file is on the work drive (your own models, before they are packed) show in their true shape. The game's own models and packed mods show as boxes of the model's true size: Bohemia does not allow packed models to be opened.<br><br>
+<b>Objects</b><br>Search the list at the bottom right, click a model, then click the land to place it. Everything baked in from editor files is drawn where the next update will put it, in its true shape, as you fly near it. Use Select and move for small fixes: drag, turn, raise, lower or remove a piece. The editor file is never changed; your fixes are kept beside it and applied on every update. A model whose file cannot be read shows as a box of its true size.<br><br>
 <b>Building it in</b><br>Save, then click Update on the map in Atlas. Roads, lots and jungle are planned again on your new land.</div>
 <div id="objs" style="position:fixed;right:12px;bottom:12px;width:300px;background:rgba(14,22,30,.9);border:1px solid #2b3a47;border-radius:10px;padding:10px 12px;font-size:12.5px">
   <b>Objects</b> <span id="ocount" style="color:#aebccb"></span><br>
-  <button id="oplace">Place</button><button id="oselect">Select and move</button>
+  <div id="bkInfo" style="color:#aebccb;margin:4px 0"></div>
+  <button id="oplace">Place</button><button id="oselect">Select and move</button><button id="bkToggle">Buildings on/off</button><button id="bkUndo" title="Forget every move and removal made here to objects from editor files">Undo hand fixes</button>
   <input id="osearch" placeholder="Search buildings, walls, wrecks…" style="width:100%;box-sizing:border-box;margin-top:6px;padding:5px;background:#101a23;color:#e8eef2;border:1px solid #33475a;border-radius:5px">
   <div id="olist" style="max-height:170px;overflow:auto;margin-top:4px"></div>
   <div id="ocur" style="color:#ffd27a;margin-top:4px;min-height:16px"></div>
@@ -236,13 +237,17 @@ function setSel(it){ if(sel&&sel.mesh) sel.mesh.children[0].material.color.set(0
 function count(){ $('ocount').textContent=items.length?('('+items.length+' placed)'):''; }
 function pickItem(){ if(!hit) return null; let best=null,bd=1e9; for(const it of items){ const d=dims(it.p), r=Math.max(d.w,d.l)*(it.s||1)/2+2, q=Math.hypot(it.x-hit.x,(size-it.z)-hit.z); if(q<r&&q<bd){ bd=q; best=it; } } return best; }
 function objClick(){ if(tool==='place'){ if(!cur||!hit) return; const it={p:cur,x:hit.x,z:size-hit.z,off:0,yaw:curYaw,s:1}; items.push(it); addMesh(it); count(); mark(true); }
-  else { setSel(pickItem()); dragging=!!sel; } }
-function objFrame(){ ghost.visible=tool==='place'&&!!cur&&!!hit; if(ghost.visible) seat(ghost,{p:cur,x:hit.x,z:size-hit.z,off:0,yaw:curYaw,s:1}); if(tool==='select'&&dragging&&sel&&hit){ sel.x=hit.x; sel.z=size-hit.z; seat(sel.mesh,sel); dirty||mark(true); } }
+  else { setSel(pickItem()); dragging=!!sel; BK.sel=sel?-1:bkPick(); BK.drag=BK.sel>=0; if(!sel) bkShowSel(); } }
+function objFrame(){ ghost.visible=tool==='place'&&!!cur&&!!hit; if(ghost.visible) seat(ghost,{p:cur,x:hit.x,z:size-hit.z,off:0,yaw:curYaw,s:1}); if(tool==='select'&&dragging&&sel&&hit){ sel.x=hit.x; sel.z=size-hit.z; seat(sel.mesh,sel); dirty||mark(true); }
+  if(tool==='select'&&BK.drag&&BK.sel>=0&&hit&&Math.hypot(BK.mats[BK.sel*12+9]-hit.x,(size-BK.mats[BK.sel*12+11])-hit.z)>0.4) bkMove(BK.sel,hit.x,size-hit.z); }
 function showList(){ const q=$('osearch').value.trim().toLowerCase().split(/\s+/).filter(Boolean), out=[]; for(const m of lib){ const nm=m[0].toLowerCase(); if(m[1]==='plant'||m[1]==='rock') continue; if(!q.length&&(m[1]==='furniture'||Math.max(m[5]-m[2],m[7]-m[4])<5)) continue; if(q.every(w=>nm.includes(w)||m[1].includes(w))){ out.push(m); if(out.length>=60) break; } }
   $('olist').innerHTML=''; for(const m of out){ const d=document.createElement('div'); d.textContent=m[0].split('\\').pop().replace('.p3d','')+'  ('+m[1]+', '+(m[5]-m[2]).toFixed(0)+' x '+(m[7]-m[4]).toFixed(0)+' m)'; d.title=m[0]; d.onclick=()=>{ cur=m[0].toLowerCase(); setTool('place'); setSel(null); }; $('olist').appendChild(d); } }
-function setTool(t){ tool=t; draft=[]; document.querySelectorAll('#tools button,#shapes button').forEach(x=>x.classList.remove('on')); $('oplace').classList.toggle('on',t==='place'); $('oselect').classList.toggle('on',t==='select'); $('hint').textContent=''; if(t!=='select') setSel(null); else $('ocur').textContent=''; if(t==='place') $('ocur').textContent=cur?('Placing: '+cur.split('\\').pop()):'Pick a model from the list first.'; }
+function setTool(t){ tool=t; draft=[]; document.querySelectorAll('#tools button,#shapes button').forEach(x=>x.classList.remove('on')); $('oplace').classList.toggle('on',t==='place'); $('oselect').classList.toggle('on',t==='select'); $('hint').textContent=''; if(t!=='select'){ setSel(null); BK.sel=-1; bkSel.visible=false; } else $('ocur').textContent=''; if(t==='place') $('ocur').textContent=cur?('Placing: '+cur.split('\\').pop()):'Pick a model from the list first.'; }
+window.studioBaked=(op,a,b)=>{ if(op==='pick'){ hit={x:a,z:size-b}; setTool('select'); BK.sel=bkPick(); bkShowSel(); return BK.sel<0?null:{i:BK.sel,id:BK.ids[BK.sel],model:BK.models[BK.which[BK.sel]],x:BK.mats[BK.sel*12+9],z:BK.mats[BK.sel*12+11]}; } if(op==='move'&&BK.sel>=0){ bkMove(BK.sel,a,b); return true; } if(op==='count') return {n:BK.n,changes:Object.keys(BK.changes).length,loaded:BK.loaded}; return null; };
 window.studioView=(x,z,up,back,p)=>{ cam.position.set(x,ground(x,size-z)+up,(size-z)+back); yaw=0; pitch=p||-0.45; };
 window.studioPlace=(p,x,z,yaw)=>{ const it={p:p.toLowerCase(),x,z,off:0,yaw:yaw||0,s:1}; items.push(it); addMesh(it); count(); return {placed:items.length,size:dims(it.p)}; };
+$('bkToggle').onclick=()=>{ BK.group.visible=!BK.group.visible; BK.last=0; };
+$('bkUndo').onclick=async()=>{ const n=Object.keys(BK.changes).length; if(!n){ $('ocur').textContent='There are no hand fixes to undo.'; return; } if(!confirm('Forget all '+n+' moves and removals made in the Studio to objects from editor files? They go back to where the editor file has them.')) return; BK.changes={}; await fetch('/api/studio/changes?cls='+encodeURIComponent(cls),{method:'POST',body:JSON.stringify({changes:{}})}); await bkLoad(); $('ocur').textContent='Hand fixes undone.'; };
 $('oplace').onclick=()=>setTool('place'); $('oselect').onclick=()=>setTool('select'); $('osearch').oninput=showList;
 addEventListener('keydown',e=>{ if(document.activeElement===$('osearch')) return; const k=e.key.toLowerCase(), step=e.shiftKey?1:15;
   if(k==='r'||k==='t'){ const dq=(k==='r'?step:-step); if(tool==='select'&&sel){ sel.yaw=(sel.yaw+dq+360)%360; seat(sel.mesh,sel); mark(true); } else if(tool==='place') curYaw=(curYaw+dq+360)%360; }
@@ -250,6 +255,60 @@ addEventListener('keydown',e=>{ if(document.activeElement===$('osearch')) return
     if(e.key==='Delete'){ objGroup.remove(sel.mesh); items=items.filter(i=>i!==sel); setSel(null); count(); mark(true); }
     if(e.ctrlKey&&k==='d'){ const it={p:sel.p,x:sel.x+6,z:sel.z,off:sel.off,yaw:sel.yaw,s:sel.s}; items.push(it); addMesh(it); setSel(it); count(); mark(true); e.preventDefault(); } } });
 addEventListener('mouseup',()=>{ dragging=false; });
+
+// ---- objects from editor files (.dze), drawn where the next build will put them, in their true shapes
+const BK={n:0,models:[],ids:[],yaws:[],mats:null,which:null,cells:new Map(),geo:new Map(),want:[],busy:0,group:new THREE.Group(),changes:{},sel:-1,slot:[],loaded:0,asked:0,last:0,drag:false};
+scene.add(BK.group);
+const BK_CELL=400, BK_NEAR=1500;
+const bkMat=new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide,flatShading:true});
+const bkBoxMat=new THREE.MeshLambertMaterial({color:0xb9b3a8});
+const bkSel=new THREE.LineSegments(edgeGeo,new THREE.LineBasicMaterial({color:0xffff00,depthTest:false})); bkSel.visible=false; bkSel.renderOrder=11; bkSel.matrixAutoUpdate=false; scene.add(bkSel);
+const _m4=new THREE.Matrix4(), _b4=new THREE.Matrix4();
+function bkMatrix(i,out){ const m=BK.mats,o=i*12; return out.set(m[o],m[o+3],m[o+6],m[o+9], m[o+1],m[o+4],m[o+7],m[o+10], -m[o+2],-m[o+5],-m[o+8],size-m[o+11], 0,0,0,1); }
+function bkDims(mi){ const m=libBy.get(BK.models[mi]); return m?{w:Math.max(0.3,m[5]-m[2]),h:Math.max(0.3,m[6]-m[3]),l:Math.max(0.3,m[7]-m[4]),cx:(m[5]+m[2])/2,cy:(m[6]+m[3])/2,cz:(m[7]+m[4])/2}:{w:3,h:3,l:3,cx:0,cy:0,cz:0}; }
+function bkBox(mi){ const d=bkDims(mi); return new THREE.BoxGeometry(d.w,d.h,d.l).translate(d.cx,d.cy,d.cz); }
+function bkShape(buf){ const dv=new DataView(buf), nv=dv.getUint32(0,true), nt=dv.getUint32(4,true); if(!nv||!nt) return null;
+  const P=new Float32Array(buf.slice(8,8+nv*12)), I=new Uint32Array(buf.slice(8+nv*12,8+nv*12+nt*12)), co=8+nv*12+nt*12, C=buf.byteLength>=co+nt*3?new Uint8Array(buf,co,nt*3):null;
+  const pos=new Float32Array(nt*9), col=new Float32Array(nt*9);
+  for(let t=0;t<nt;t++){ const r=C?Math.pow(C[t*3]/255,2.2):0.45, g=C?Math.pow(C[t*3+1]/255,2.2):0.43, b=C?Math.pow(C[t*3+2]/255,2.2):0.4;
+    for(let k=0;k<3;k++){ const v=I[t*3+k]*3, o=t*9+k*3; pos[o]=P[v]; pos[o+1]=P[v+1]; pos[o+2]=P[v+2]; col[o]=r; col[o+1]=g; col[o+2]=b; } }
+  const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.BufferAttribute(pos,3)); g.setAttribute('color',new THREE.BufferAttribute(col,3)); g.computeVertexNormals(); return g; }
+async function bkFetch(mi){ BK.busy++; try{ const r=await fetch('/api/studio/mesh?p='+encodeURIComponent(BK.models[mi])); const g=r.ok?bkShape(await r.arrayBuffer()):null; BK.geo.set(mi,g||'none'); if(g) BK.loaded++;
+    for(const c of BK.cells.values()){ const grp=c.by.get(mi); if(grp&&grp.mesh&&g){ BK.group.remove(grp.mesh); grp.mesh=null; } } }catch(e){ BK.geo.set(mi,'none'); } BK.busy--; bkCount(); }
+function bkBuild(c,mi,grp){ const g=BK.geo.get(mi), real=g&&g!=='none'&&g!=='loading'; if(!grp.box&&!real) grp.box=bkBox(mi);
+  const mesh=new THREE.InstancedMesh(real?g:grp.box,real?bkMat:bkBoxMat,grp.idx.length); mesh.frustumCulled=false;
+  grp.idx.forEach((i,k)=>{ BK.slot[i]=[grp,k]; mesh.setMatrixAt(k,(BK.changes[BK.ids[i]]||{}).del?_m4.makeScale(0,0,0):bkMatrix(i,_m4)); });
+  mesh.instanceMatrix.needsUpdate=true; grp.mesh=mesh; BK.group.add(mesh); }
+function bkCount(){ const el=$('bkInfo'); if(!el) return; el.textContent=BK.n?(BK.n.toLocaleString()+' objects from editor files. True shapes loaded for '+BK.loaded+' kinds near you'+(BK.busy||BK.want.length?' (loading more...)':'')+'.'):'No editor files are baked into this map.'; }
+function bkFrame(now){ if(!BK.n||now-BK.last<220) return; BK.last=now; const cx=cam.position.x, cz=cam.position.z, near=[]; let built=0;
+  for(const c of BK.cells.values()){ const d=Math.hypot(c.x-cx,c.z-cz), on=BK.group.visible&&d<BK_NEAR+BK_CELL;
+    for(const [mi,grp] of c.by){ if(grp.mesh) grp.mesh.visible=on; else if(on&&built<60){ bkBuild(c,mi,grp); built++; } if(on&&!BK.geo.has(mi)) near.push([d,mi]); } }
+  near.sort((a,b)=>a[0]-b[0]); for(const [,mi] of near){ if(BK.busy>=4) break; if(BK.geo.has(mi)) continue; BK.geo.set(mi,'loading'); bkFetch(mi); }
+  BK.want=near; bkCount(); }
+async function bkLoad(){ try{ const r=await fetch('/api/studio/baked?cls='+encodeURIComponent(cls)); if(!r.ok) return; const buf=await r.arrayBuffer(), dv=new DataView(buf), hl=dv.getUint32(0,true), n=dv.getUint32(4,true);
+    const head=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,8,hl)));
+    for(const c of BK.cells.values()) for(const grp of c.by.values()) if(grp.mesh) BK.group.remove(grp.mesh);
+    const old=BK.models, oldGeo=BK.geo; BK.cells=new Map(); BK.geo=new Map(); BK.slot=[]; BK.sel=-1; bkSel.visible=false; BK.loaded=0;
+    BK.n=n; BK.models=head.models; BK.ids=head.ids; BK.yaws=head.yaws; BK.mats=new Float32Array(buf.slice(8+hl,8+hl+n*48)); BK.which=new Uint32Array(buf.slice(8+hl+n*48,8+hl+n*52));
+    BK.models.forEach((p,mi)=>{ const k=old.indexOf(p); if(k>=0&&oldGeo.has(k)&&oldGeo.get(k)!=='loading'){ BK.geo.set(mi,oldGeo.get(k)); if(oldGeo.get(k)!=='none') BK.loaded++; } });
+    for(let i=0;i<n;i++){ const x=BK.mats[i*12+9], z=size-BK.mats[i*12+11], kx=Math.floor(x/BK_CELL), kz=Math.floor(z/BK_CELL), key=kx+':'+kz; let c=BK.cells.get(key);
+      if(!c){ c={x:(kx+0.5)*BK_CELL,z:(kz+0.5)*BK_CELL,by:new Map()}; BK.cells.set(key,c); } let grp=c.by.get(BK.which[i]); if(!grp){ grp={idx:[],mesh:null,box:null}; c.by.set(BK.which[i],grp); } grp.idx.push(i); }
+    bkCount(); }catch(e){ console.log('editor objects could not be loaded: '+e); } }
+function bkPick(){ if(!hit||!BK.n) return -1; let best=-1,bd=1e9; const kx=Math.floor(hit.x/BK_CELL), kz=Math.floor(hit.z/BK_CELL);
+  for(let ax=kx-1;ax<=kx+1;ax++) for(let az=kz-1;az<=kz+1;az++){ const c=BK.cells.get(ax+':'+az); if(!c) continue;
+    for(const [mi,grp] of c.by){ const d=bkDims(mi), r=Math.max(1.5,Math.max(d.w,d.l)/2+1); for(const i of grp.idx){ if((BK.changes[BK.ids[i]]||{}).del) continue; const q=Math.hypot(BK.mats[i*12+9]-hit.x,(size-BK.mats[i*12+11])-hit.z); if(q<r&&q/r<bd){ bd=q/r; best=i; } } } }
+  return best; }
+function bkShowSel(){ const i=BK.sel; bkSel.visible=i>=0; if(i<0) return; const d=bkDims(BK.which[i]); bkMatrix(i,_m4); _b4.makeTranslation(d.cx,d.cy,d.cz).multiply(new THREE.Matrix4().makeScale(d.w,d.h,d.l)); bkSel.matrix.copy(_m4).multiply(_b4);
+  $('ocur').textContent='Selected (from an editor file): '+BK.models[BK.which[i]].split('\\').pop().replace('.p3d','')+'. Drag to move, R / T turn, PgUp / PgDn raise or lower, Del removes.'; }
+function bkApply(i){ const s=BK.slot[i]; if(s&&s[0].mesh){ s[0].mesh.setMatrixAt(s[1],(BK.changes[BK.ids[i]]||{}).del?_m4.makeScale(0,0,0):bkMatrix(i,_m4)); s[0].mesh.instanceMatrix.needsUpdate=true; } }
+function bkNote(i){ const o=i*12; BK.changes[BK.ids[i]]={pos:[BK.mats[o+9],BK.mats[o+10],BK.mats[o+11]],yaw:BK.yaws[i]}; bkApply(i); bkShowSel(); dirty||mark(true); }
+function bkMove(i,x,z){ const o=i*12, up=BK.mats[o+10]-ground(BK.mats[o+9],size-BK.mats[o+11]); BK.mats[o+9]=x; BK.mats[o+11]=z; BK.mats[o+10]=ground(x,size-z)+up; bkNote(i); }
+function bkTurn(i,deg){ const o=i*12, a=deg*Math.PI/180, c=Math.cos(a), s=Math.sin(a); for(const k of [0,3,6]){ const x=BK.mats[o+k], z=BK.mats[o+k+2]; BK.mats[o+k]=x*c+z*s; BK.mats[o+k+2]=-x*s+z*c; } BK.yaws[i]=(BK.yaws[i]+deg+360)%360; bkNote(i); }
+addEventListener('keydown',e=>{ if(document.activeElement===$('osearch')||tool!=='select'||BK.sel<0||sel) return; const i=BK.sel, k=e.key.toLowerCase(), step=e.shiftKey?1:15;
+  if(k==='r') bkTurn(i,step); if(k==='t') bkTurn(i,-step);
+  if(e.key==='PageUp'||e.key==='PageDown'){ BK.mats[i*12+10]+=(e.key==='PageUp'?0.1:-0.1)*(e.shiftKey?0.2:1); bkNote(i); e.preventDefault(); }
+  if(e.key==='Delete'){ BK.changes[BK.ids[i]]={del:1}; bkApply(i); BK.sel=-1; bkSel.visible=false; $('ocur').textContent='Removed. It leaves the map on the next update; the editor file itself is not changed.'; dirty||mark(true); } });
+addEventListener('mouseup',()=>{ BK.drag=false; });
 
 // ---- controls
 const SHAPES=['lake','river','mountain','airfield'], HINT={lake:'Click round the lake shore, then Enter.',river:'Click along the river, then Enter.',mountain:'Click round the foot of the mountain, then Enter.',airfield:'Click one end of the runway, then the other.'};
@@ -292,7 +351,8 @@ $('undo').onclick=undo; $('water').onclick=()=>{ water.visible=!water.visible; }
 $('save').onclick=async()=>{ say('Saving…'); try{ const diff=new Float32Array(H.length); for(let i=0;i<H.length;i++) diff[i]=H[i]-H0[i];
     const r=await fetch('/api/studio/save?cls='+encodeURIComponent(cls),{method:'POST',body:diff.buffer}); const j=await r.json(); if(!j.error) H0=H.slice();
     if(j.error) say(j.error); else { await fetch('/api/studio/shapes?cls='+encodeURIComponent(cls),{method:'POST',body:JSON.stringify({shapes})});
-      await fetch('/api/studio/placed?cls='+encodeURIComponent(cls),{method:'POST',body:JSON.stringify({items:items.map(i=>({p:i.p,x:i.x,z:i.z,off:i.off,yaw:i.yaw,s:i.s}))})}); say(''); mark(false,new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})); } }catch(e){ say('Could not save: '+e); } };
+      await fetch('/api/studio/placed?cls='+encodeURIComponent(cls),{method:'POST',body:JSON.stringify({items:items.map(i=>({p:i.p,x:i.x,z:i.z,off:i.off,yaw:i.yaw,s:i.s}))})}); await fetch('/api/studio/changes?cls='+encodeURIComponent(cls),{method:'POST',body:JSON.stringify({changes:BK.changes})}); await bkLoad();
+      say(''); mark(false,new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})); } }catch(e){ say('Could not save: '+e); } };
 addEventListener('beforeunload',e=>{ if(dirty){ e.preventDefault(); e.returnValue=''; } });
 
 // ---- start
@@ -306,11 +366,12 @@ addEventListener('beforeunload',e=>{ if(dirty){ e.preventDefault(); e.returnValu
   setInterval(async()=>{ try{ const st=await (await fetch('/api/studio/shapes?cls='+encodeURIComponent(cls))).json(); if(stamp0&&st.stamp&&Math.abs(st.stamp-stamp0)>1) $('stale').style.display='block'; }catch(e){} },15000);
   try{ loadObjects(await (await fetch('/api/studio/objects?cls='+encodeURIComponent(cls))).arrayBuffer()); plan=await (await fetch('/api/studio/plan?cls='+encodeURIComponent(cls))).json(); }catch(e){}
   build(tex); drawPlan();
-  try{ lib=(await (await fetch('/api/studio/library')).json()).models||[]; for(const m of lib) libBy.set(m[0].toLowerCase(),m); items=(await (await fetch('/api/studio/placed?cls='+encodeURIComponent(cls))).json()).items||[]; items.forEach(addMesh); count(); showList(); }catch(e){}
+  try{ lib=(await (await fetch('/api/studio/library')).json()).models||[]; for(const m of lib) libBy.set(m[0].toLowerCase(),m); const pj=await (await fetch('/api/studio/placed?cls='+encodeURIComponent(cls))).json(); items=pj.items||[]; BK.changes=pj.changes||{}; items.forEach(addMesh); count(); showList(); }catch(e){}
+  bkLoad();
   water.scale.set(size*4,size*4,1); water.position.set(size/2,0,size/2); scene.add(water);
   cam.position.set(size*0.5,size*0.42,size*1.02); yaw=0; pitch=-0.62; $('load').remove();
   let last=performance.now();
-  (function loop(now){ const dt=Math.min(0.1,(now-last)/1000); last=now; fly(dt); hit=pick(); if(painting&&hit&&tool!=='look'&&tool!=='place'&&tool!=='select'&&!SHAPES.includes(tool)) sculpt(dt); objFrame(); drawRing(); drawDraft(); trees(); pickLod(); renderer.render(scene,cam);
+  (function loop(now){ const dt=Math.min(0.1,(now-last)/1000); last=now; fly(dt); hit=pick(); if(painting&&hit&&tool!=='look'&&tool!=='place'&&tool!=='select'&&!SHAPES.includes(tool)) sculpt(dt); objFrame(); bkFrame(now); drawRing(); drawDraft(); trees(); pickLod(); renderer.render(scene,cam);
     $('read').textContent=hit?('Position '+hit.x.toFixed(0)+' / '+(size-hit.z).toFixed(0)+'   Height '+ground(hit.x,hit.z).toFixed(1)+' m'+(ground(hit.x,hit.z)<0?'  (under water, '+(-ground(hit.x,hit.z)).toFixed(1)+' m deep)':'')+nearLot()):'Point at the land'; requestAnimationFrame(loop); })(last);
 }catch(e){ $('load').textContent='Studio could not start: '+e; } })();
 </script></body></html>

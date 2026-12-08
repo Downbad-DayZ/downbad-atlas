@@ -127,7 +127,8 @@ def mark_applied(cls):
         os.remove(applied)          # nothing is sculpted any more, so the built land contains none
     # also remember the shapes and placed objects the built map contains, so Atlas can tell what is still waiting
     from . import edits as _edits
-    for src in (os.path.join(DIR, painter._cls(cls) + "_shapes.json"), _edits.placed_file(painter._cls(cls))):
+    for src in (os.path.join(DIR, painter._cls(cls) + "_shapes.json"), _edits.placed_file(painter._cls(cls)),
+                _edits.overrides_file(painter._cls(cls))):
         dst = src[:-5] + "_built.json"
         try:
             if os.path.isfile(src):
@@ -230,3 +231,40 @@ def plan_last(cls):
             return json.load(f)
     except (OSError, ValueError):
         return dict(sites=[], roads=[])
+
+
+# ---- everything the map's editor files put on the map, exactly as the next build will place it
+def baked(settings, cls, library):
+    """Binary for the Studio: a small text header (model paths, ids), then 12 numbers per object, then the model
+    number of each object. The positions are the very ones the build writes into the map."""
+    import json
+    from . import edits as _edits
+    cls = painter._cls(cls)
+    h, cell = shown(settings, cls)
+    n = h.shape[0]
+
+    def ground(x, z):
+        fc, fr = min(n - 1.001, max(0.0, x / cell)), min(n - 1.001, max(0.0, (n - 1) - z / cell))
+        c0, r0 = int(fc), int(fr)
+        u, v = fc - c0, fr - r0
+        return float((h[r0, c0] * (1 - u) + h[r0, c0 + 1] * u) * (1 - v) + (h[r0 + 1, c0] * (1 - u) + h[r0 + 1, c0 + 1] * u) * v)
+    from . import build as _build
+    paths = _build.find_paths(settings)
+    ed = _edits.load(cls, library or dict(models=[]), lambda m: None, paths.get("game"), ground=ground,
+                     work_drive=settings.get("work_drive") or "P:\\",
+                     follow=settings.get("edits_follow_slope", True) is not False)
+    count = int(ed.get("edit_count", len(ed["objects"])))
+    objs = ed["objects"][:count]
+    names, index = [], {}
+    which = np.zeros(len(objs), "<u4")
+    mats = np.zeros((len(objs), 12), "<f4")
+    for i, (m, model) in enumerate(objs):
+        k = index.get(model)
+        if k is None:
+            k = index[model] = len(names)
+            names.append(model)
+        which[i] = k
+        mats[i] = m
+    head = json.dumps(dict(models=names, ids=ed["ids"][:count], yaws=[round(y, 2) for y in ed["yaws"][:count]],
+                           left_out=len(ed["server"]))).encode()
+    return struct.pack("<2I", len(head), len(objs)) + head + mats.tobytes() + which.tobytes()
