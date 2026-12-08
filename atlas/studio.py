@@ -252,7 +252,7 @@ def baked(settings, cls, library):
     paths = _build.find_paths(settings)
     ed = _edits.load(cls, library or dict(models=[]), lambda m: None, paths.get("game"), ground=ground,
                      work_drive=settings.get("work_drive") or "P:\\",
-                     follow=settings.get("edits_follow_slope", True) is not False)
+                     follow=settings.get("edits_follow_slope") is True)
     count = int(ed.get("edit_count", len(ed["objects"])))
     objs = ed["objects"][:count]
     names, index = [], {}

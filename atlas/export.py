@@ -213,8 +213,10 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
             u, v = fc - c0, fr - r0
             return (_h[r0, c0] * (1 - u) + _h[r0, c0 + 1] * u) * (1 - v) + (_h[r0 + 1, c0] * (1 - u) + _h[r0 + 1, c0 + 1] * u) * v
         ed = _edits.load(cls_name, library, log, game, ground=_ground_at, work_drive=work_drive,
-                         follow=spec.get("edits_follow_slope", True) is not False)  # towns and bases built by hand in Architect (.dze files)
+                         follow=spec.get("edits_follow_slope") is True)  # towns and bases built by hand in Architect (.dze files)
         spec["_edit_clear"], spec["_edit_deleted"] = ed["clear"], ed["deleted"]
+        if ed["pavement"] and spec.get("edits_fit_land", True) is not False:
+            _edits.fit_land(h, spec["size_m"], ed["pavement"], log)
         world_objects, object_report = _populate(h, spec, locs, roads, forest, cls, library, locations_dir, regenerate, log, mods)
         world_objects = list(world_objects) + ed["objects"]
         spec["_edit_clear"], spec["_edit_deleted"] = [], []
@@ -510,7 +512,8 @@ def _write_world_config(d_world, cls_name, prefix, spec, locs, h, navmesh=None):
     n = h.shape[0]
     half = size_m / 2
     nav = open(os.path.join(HERE, "templates", "cfgNavmesh.hpp")).read()
-    nav = nav.replace("{NAVMESH}", navmesh or f"{prefix}\\navmesh\\{cls_name}.nm").replace("{SEED}", f"{half:g}, 0, {half:g}")
+    seed = spawn_point(locs, h, size_m)       # on dry, walkable land: pathing islands not joined to this point are dropped
+    nav = nav.replace("{NAVMESH}", navmesh or f"{prefix}\\navmesh\\{cls_name}.nm").replace("{SEED}", f"{seed[0]:.0f}, 0, {seed[2]:.0f}")
     with open(os.path.join(d_world, "cfgNavmesh.hpp"), "w", newline="") as f:
         f.write(nav)
 

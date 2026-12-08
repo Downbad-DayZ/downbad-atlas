@@ -70,6 +70,7 @@ def read_dze(path):
 
 HUGS_GROUND = ("\\roads\\sidewalks\\", "\\roads\\panels\\", "garbage_ground")   # used when a model's own setting cannot be read
 _PLACEMENT = {}
+PAVEMENT = ("\\roads\\", "sidewalk", "pavement", "asf", "panel", "concrete", "tiles", "kerb")   # streets and squares, not litter
 FLAT_PIECE = 0.6      # metres tall at most: what counts as pavement
 ON_LAND = 0.5         # metres from the land at most for a piece to count as lying on it
 
@@ -114,6 +115,48 @@ def on_slope(pos, yaw_deg, scale, ground, lift=0.0, reach=2.5):
     sc = float(scale) if scale and scale > 0 else 1.0
     p = np.array([x, float(ground(x, z)) + lift, z])
     return tuple(float(v) for v in np.concatenate([side * sc, up * sc, fwd * sc, p]))
+
+
+def fit_land(h, size_m, pavement, log=lambda m: None, most=1.5, sea=0.3):
+    """Lower the land, in place, wherever it covers level pavement baked from an editor file. Builders lay streets
+    on the land as it was when they built; if the land has since risen under a street, or the street runs past the
+    edge of its flat lot, the land pokes through the pavement and hides parts of it. The pavement is the hours of
+    work, so the land gives way: each land point under or beside a covered piece is set just below the piece's top.
+    Never by more than `most` metres (a piece deeper than that is left alone and counted), and never down into
+    the sea. Returns (land points lowered, pieces uncovered, pieces left too deep)."""
+    n = h.shape[0]
+    c = size_m / n
+    want = np.full(h.shape, np.inf, np.float32)
+    hit = deep = 0
+    where = []
+    for x, z, tp, half in pavement:
+        reach = half + c
+        c0, c1 = int(max(0, np.floor((x - reach) / c))), int(min(n - 1, np.ceil((x + reach) / c)))
+        r0, r1 = int(max(0, np.floor((n - 1) - (z + reach) / c))), int(min(n - 1, np.ceil((n - 1) - (z - reach) / c)))
+        if c1 < c0 or r1 < r0 or tp - 0.03 < sea:
+            continue
+        over = h[r0:r1 + 1, c0:c1 + 1] - tp
+        if float(over.max()) <= -0.01:
+            continue                                   # the land is already under this piece everywhere
+        if float(over.max()) > most:
+            where.append((x, z))
+            deep += 1                                  # buried on purpose, or far out of place: not for Atlas to dig out
+            continue
+        hit += 1
+        blk = want[r0:r1 + 1, c0:c1 + 1]
+        np.minimum(blk, tp - 0.03, out=blk)
+    low = want < h
+    moved = int(low.sum())
+    if moved:
+        drop = float((h[low] - want[low]).max())
+        h[low] = want[low]
+        log(f"Edits: the land was lowered at {moved:,} points (by up to {drop:.2f} m) so it no longer covers {hit:,} "
+            "pieces of baked pavement.")
+    if deep:
+        log(f"Edits: {deep:,} pieces of pavement lie more than {most} m under the land and were left as they are. "
+            "Look at them in the 3D Studio and raise or remove them there. The first few are at position "
+            + ", ".join(f"{x:.0f} / {z:.0f}" for x, z in where[:5]) + ".")
+    return moved, hit, deep
 
 
 def overrides_file(cls):
@@ -199,17 +242,18 @@ def save_placed(cls, items):
 def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=None, follow=True):
     """Everything from the edit files of this map: objects for the map file, discs the forest must keep out of,
     trees the editor removed, and the leftovers for the server."""
-    out = dict(objects=[], clear=[], deleted=[], server=[], files=0, ids=[], yaws=[])
+    out = dict(objects=[], clear=[], deleted=[], server=[], files=0, ids=[], yaws=[], pavement=[])
     changes = overrides(cls)
     changed = removed = 0
     models = (library or {}).get("models") or []
-    by_stem, size, tall = {}, {}, {}
+    by_stem, size, tall, top = {}, {}, {}, {}
     for m in models:
         p = str(m.get("p", "")).lower()
         by_stem.setdefault(p.split("\\")[-1][:-4], p)
         try:
             size[p] = max(m["max"][0] - m["min"][0], m["max"][2] - m["min"][2])
             tall[p] = m["max"][1] - m["min"][1]
+            top[p] = m["max"][1]
         except (KeyError, TypeError, IndexError):
             pass
     classes = None
@@ -293,6 +337,10 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
             else:
                 kept += model in lift
                 out["objects"].append((matrix(pos, ori, sc), model))
+                if level and model in top and tall.get(model, 9.0) <= FLAT_PIECE and any(k in model for k in PAVEMENT):
+                    # level pavement, kept exactly as saved: the land must not cover it (see fit_land)
+                    out["pavement"].append((float(pos[0]), float(pos[2]), float(pos[1]) + top[model] * (sc or 1.0),
+                                            0.5 * size.get(model, 5.0) * (sc or 1.0)))
             out["ids"].append(oid)
             out["yaws"].append(float(ori[0]))
         for t, pos in data["deleted"]:

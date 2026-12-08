@@ -1,5 +1,6 @@
 """Local web app. Listens on this computer only."""
 import json
+import struct
 import os
 import sys
 import threading
@@ -49,12 +50,40 @@ def load_settings():
         return {}
 
 
+def _run_job(fn, *args):
+    """Run a build, scan or rename in the background. Whatever happens inside, the "running" flag is released, so
+    one failure can never leave Atlas refusing every later build with "A build is already running"."""
+    JOB.running = True
+
+    def go():
+        try:
+            fn(*args)
+        except Exception as e:              # the job's own handling missed it: show it rather than hang
+            JOB.error = JOB.error or (str(e) or type(e).__name__)
+            try:
+                JOB.log(f"ERROR: {JOB.error}")
+            except Exception:
+                pass
+        finally:
+            JOB.running = False
+    threading.Thread(target=go, daemon=True).start()
+
+
 def migrate_settings():
     """Settings written before version 1.0 had no switch for copying mod models into a map: those maps were built
     with it on, so it stays on for them. A fresh install starts with it off."""
     s = load_settings()
     if s and "bundle_mods" not in s and any(k in s for k in ("output_dir", "asset_folders", "mods_off")):
         s["bundle_mods"] = True
+        try:
+            save_settings(s)
+        except OSError:
+            pass
+    if s and not s.get("exact_edits_1_3"):
+        # 1.1.3 and 1.2 switched slope-laying on for everyone; it moved pieces builders had placed on purpose.
+        # From 1.3 editor files are baked exactly as saved unless the user turns this back on.
+        s["edits_follow_slope"] = False
+        s["exact_edits_1_3"] = True
         try:
             save_settings(s)
         except OSError:
@@ -198,7 +227,7 @@ def public_settings(s):
                 mod_share=int(s.get("mod_share", 50)), mod_trees=bool(s.get("mod_trees")),
                 bundle_mods=bool(s.get("bundle_mods", not _dirs.FROZEN)), author=s.get("author") or "",
                 sign_mods=s.get("sign_mods", True) is not False, fast_pack=s.get("fast_pack", True) is not False,
-                server_mission=s.get("server_mission", True) is not False, own_window=s.get("own_window") is True, edits_follow_slope=s.get("edits_follow_slope", True) is not False,
+                server_mission=s.get("server_mission", True) is not False, own_window=s.get("own_window") is True, edits_follow_slope=s.get("edits_follow_slope") is True, edits_fit_land=s.get("edits_fit_land", True) is not False,
                 asset_folders=s.get("asset_folders") or "", work_drive=s.get("work_drive") or "P:\\", tools_dir=s.get("tools_dir") or "", game_dir=s.get("game_dir") or "")
 
 
@@ -217,9 +246,24 @@ class Handler(BaseHTTPRequestHandler):
 
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
-        return json.loads(self.rfile.read(n).decode() or "{}") if n else {}
+        data = json.loads(self.rfile.read(n).decode() or "{}") if n else {}
+        if not isinstance(data, dict):
+            raise ValueError("Atlas did not understand that request.")
+        return data
 
     def do_GET(self):
+        """Never drop the connection on a bad request: answer with a plain message the page can show."""
+        try:
+            return self._do_get()
+        except (BrokenPipeError, ConnectionError):
+            return None
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError, struct.error) as e:
+            try:
+                return self._send(dict(error=str(e) or type(e).__name__), 400)
+            except Exception:
+                return None
+
+    def _do_get(self):
         path = self.path.split("?")[0]
         if path in ("/", "/index.html"):
             with open(os.path.join(HERE, "ui", "index.html"), "rb") as f:
@@ -347,6 +391,18 @@ class Handler(BaseHTTPRequestHandler):
         self._send(dict(error="not found"), 404)
 
     def do_POST(self):
+        """Never drop the connection on a bad request: answer with a plain message the page can show."""
+        try:
+            return self._do_post()
+        except (BrokenPipeError, ConnectionError):
+            return None
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError, struct.error) as e:
+            try:
+                return self._send(dict(error=str(e) or type(e).__name__), 400)
+            except Exception:
+                return None
+
+    def _do_post(self):
         if self.headers.get("Host", "").split(":")[0] not in ("127.0.0.1", "localhost"):
             return self._send(dict(error="forbidden"), 403)
         if self.path.startswith("/api/studio/changes"):
@@ -394,7 +450,7 @@ class Handler(BaseHTTPRequestHandler):
                 if JOB.running:
                     return self._send(dict(error="A build is already running."), 409)
                 JOB.lines = []
-                threading.Thread(target=pipeline.run_build, args=(data.get("spec") or {}, load_settings(), JOB), daemon=True).start()
+                _run_job(pipeline.run_build, data.get("spec") or {}, load_settings(), JOB)
                 return self._send(dict(started=True))
             if path == "/api/rebuild":
                 if JOB.running:
@@ -402,7 +458,7 @@ class Handler(BaseHTTPRequestHandler):
                 st = load_settings()
                 sp = pipeline.saved_spec(st, str(data.get("cls") or ""), data.get("ground"))
                 JOB.lines = []
-                threading.Thread(target=pipeline.run_build, args=(sp, st, JOB), daemon=True).start()
+                _run_job(pipeline.run_build, sp, st, JOB)
                 return self._send(dict(started=True))
             if path == "/api/paint":
                 n = painter.save(data.get("cls"), data.get("marks"))
@@ -416,8 +472,8 @@ class Handler(BaseHTTPRequestHandler):
                 if JOB.running:
                     return self._send(dict(error="Wait for the running build to finish first."), 409)
                 JOB.lines, JOB.error, JOB.result, JOB.running = [], None, None, True
-                threading.Thread(target=pipeline.rename_project, args=(load_settings(), str(data.get("cls") or ""),
-                                                                      str(data.get("name") or ""), JOB), daemon=True).start()
+                _run_job(pipeline.rename_project, load_settings(), str(data.get("cls") or ""),
+                                                                      str(data.get("name") or ""), JOB)
                 return self._send(dict(started=True))
             if path == "/api/remove":
                 if JOB.running:
@@ -427,13 +483,13 @@ class Handler(BaseHTTPRequestHandler):
                 if JOB.running:
                     return self._send(dict(error="Something is already running."), 409)
                 JOB.lines = []
-                threading.Thread(target=run_scan, args=(load_settings(), JOB), daemon=True).start()
+                _run_job(run_scan, load_settings(), JOB)
                 return self._send(dict(started=True))
             if path == "/api/harvest":
                 if JOB.running:
                     return self._send(dict(error="Something is already running."), 409)
                 JOB.lines = []
-                threading.Thread(target=run_harvest, args=(str(data.get("path") or "").strip().strip('"'), load_settings(), JOB), daemon=True).start()
+                _run_job(run_harvest, str(data.get("path") or "").strip().strip('"'), load_settings(), JOB)
                 return self._send(dict(started=True))
             if path == "/api/unpack":
                 if JOB.running:
@@ -442,7 +498,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not target or not os.path.exists(target):
                     return self._send(dict(error="That path does not exist."), 400)
                 JOB.lines = []
-                threading.Thread(target=run_unpack, args=(target, bool(data.get("everything")), load_settings(), JOB), daemon=True).start()
+                _run_job(run_unpack, target, bool(data.get("everything")), load_settings(), JOB)
                 return self._send(dict(started=True))
             if path == "/api/quit":
                 if JOB.running and not data.get("force"):
@@ -457,7 +513,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(dict(error="That folder does not exist yet."), 400)
             if path == "/api/settings":
                 s = load_settings()
-                for k in ("bundle_mods", "sign_mods", "fast_pack", "server_mission", "own_window", "edits_follow_slope"):
+                for k in ("bundle_mods", "sign_mods", "fast_pack", "server_mission", "own_window", "edits_follow_slope", "edits_fit_land"):
                     if k in data:
                         s[k] = bool(data[k])
                 if "author" in data:
@@ -521,7 +577,7 @@ def remote_loop():
                 note = f"ran {do} at {time.strftime('%H:%M:%S')}"
                 if do == "harvest":
                     JOB.lines = []
-                    threading.Thread(target=run_harvest, args=(str(cmd.get("path") or ""), load_settings(), JOB), daemon=True).start()
+                    _run_job(run_harvest, str(cmd.get("path") or ""), load_settings(), JOB)
                 elif do == "build":
                     st = load_settings()
                     base = pipeline.default_spec()
@@ -536,7 +592,7 @@ def remote_loop():
                     spec = pipeline.clean_spec(spec)
                     spec["regenerate_locations"] = True
                     JOB.lines = [f"[remote] plan notes: {'; '.join(notes)}"]
-                    threading.Thread(target=pipeline.run_build, args=(spec, st, JOB), daemon=True).start()
+                    _run_job(pipeline.run_build, spec, st, JOB)
                 elif do == "restart":
                     # start a fresh copy of Atlas (so updated program files are loaded) and end this one
                     import subprocess
@@ -556,7 +612,7 @@ def remote_loop():
                 elif do == "rebuild":
                     st = load_settings()
                     JOB.lines = []
-                    threading.Thread(target=pipeline.run_build, args=(pipeline.saved_spec(st, str(cmd.get("cls") or ""), cmd.get("ground")), st, JOB), daemon=True).start()
+                    _run_job(pipeline.run_build, pipeline.saved_spec(st, str(cmd.get("cls") or ""), cmd.get("ground")), st, JOB)
                 elif do == "play":
                     r = JOB.result or {}
                     if r.get("launcher") and hasattr(os, "startfile"):

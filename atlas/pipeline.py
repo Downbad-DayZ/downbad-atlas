@@ -11,7 +11,7 @@ import numpy as np
 from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 
-VERSION = "1.2.1"
+VERSION = "1.3"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
@@ -489,7 +489,8 @@ def run_build(spec, settings, job):
                     except OSError:
                         raise RuntimeError(f"This map is in use, so it cannot be updated: another program has {n} open. Close DayZ "
                                            "(and DayZ Publisher if an upload is still running), then click Update again.")
-        s["edits_follow_slope"] = settings.get("edits_follow_slope", True) is not False
+        s["edits_follow_slope"] = settings.get("edits_follow_slope") is True
+        s["edits_fit_land"] = settings.get("edits_fit_land", True) is not False
         h, locs, rds = make_world(s, job.log)
         key = (settings.get("api_key") or "").strip()
         if key and locs and not s.get("land_only"):
@@ -524,9 +525,14 @@ def run_build(spec, settings, job):
         from . import surface as _surface
         job.log(f"Ground textures: {_surface.use_ground(s)} set ({', '.join(_surface.LAYERS)})")
         usable = export.check_layers(work, job.log) if on_windows else None
-        nav = build.find_vanilla_navmesh(work, job.log) if on_windows else None
-        if nav:
-            job.log(f"AI pathing: using stock file {nav} as a stand-in (zombies and animals will not path correctly until this map gets its own)")
+        own_nav = build.own_navmesh(_dirs.DATA_DIR, export.class_name(s["name"]))
+        nav = None if own_nav else (build.find_vanilla_navmesh(work, job.log) if on_windows else None)
+        if own_nav:
+            job.log("AI pathing: using this map's own pathing file. Make it again after big changes to land or buildings "
+                    "(the Guide says how).")
+        elif nav:
+            job.log(f"AI pathing: using stock file {nav} as a stand-in. Infected and animals will not find their way "
+                    "properly until this map has its own pathing file; the Guide's \"AI pathing\" steps make one.")
         app_dir = _dirs.DATA_DIR
         library = assets.load(app_dir)
         loc_dir = os.path.join(app_dir, "projects", export.class_name(s["name"]), "locations")
@@ -635,11 +641,22 @@ def run_build(spec, settings, job):
                     job.log("WARNING: no installed mod provides: " + ", ".join(missing) +
                             ". Objects from them will be invisible in game until that mod is installed and loaded.")
                 result["needs_mods"] = names
+            try:
+                build.pack_navmesh(own_nav, mod, proj["prefix"], cls, job.log)     # before signing, so it is signed too
+            except Exception as e:
+                job.log(f"WARNING: this map's own AI pathing file could not be added ({e}).")
             if settings.get("sign_mods", True) is not False:
                 try:
                     result["key"] = build.sign_mod(mod, paths, os.path.join(app_dir, "keys"), settings.get("author") or "", job.log)
                 except Exception as e:
                     job.log(f"WARNING: the mod could not be signed ({e}). It still works on servers that do not check signatures.")
+            try:
+                nb, nsave = build.write_navmesh_helper(out_dir, mod, paths, cls, spawn, extra, _dirs.DATA_DIR)
+                result["navmesh_helper"] = nb
+                if not own_nav:
+                    job.log(f"AI pathing: to make this map's own file, double-click {nb} and follow the four steps it shows.")
+            except Exception as e:
+                job.log(f"Note: the AI pathing helper could not be written ({e}).")
             result["launcher"] = build.write_launcher(out_dir, mod, mission, paths, cls, extra)
             if proj.get("server_objects"):
                 sp = os.path.join(out_dir, proj["class_name"] + "-server-objects.json")

@@ -123,6 +123,79 @@ def find_vanilla_navmesh(work_drive, log=lambda t: None):
     return None
 
 
+def own_navmesh(data_dir, cls):
+    """This map's own AI pathing file, if the user has made one: <data folder>\\navmesh\\<map>.nm"""
+    p = os.path.join(data_dir, "navmesh", cls + ".nm")
+    return p if os.path.isfile(p) and os.path.getsize(p) > 4096 else None
+
+
+def pack_navmesh(nm_path, mod_dir, prefix, cls, log):
+    """Put the map's own pathing file into the mod as a small file bank of its own (or take a stale one out)."""
+    dest = os.path.join(mod_dir, "Addons", f"{cls}_navmesh.pbo")
+    if not nm_path:
+        folder = os.path.dirname(dest)
+        for f in (os.listdir(folder) if os.path.isdir(folder) else ()):
+            if f.lower().startswith(os.path.basename(dest).lower()):      # the file bank and its signature
+                os.remove(os.path.join(folder, f))
+        return None
+    with open(nm_path, "rb") as f:
+        blob = f.read()
+    write_pbo(dest, [(b"prefix", f"{prefix}\\navmesh".encode("ascii"))],
+              [(f"{cls}.nm".encode("ascii"), 0, len(blob), 0, int(os.path.getmtime(nm_path)), blob)])
+    log(f"AI pathing: this map's own file is in the mod ({len(blob) / 1e6:.1f} MB).")
+    return dest
+
+
+def write_navmesh_helper(out_dir, mod_dir, paths, cls, spawn, extra_mods=(), data_dir=""):
+    """Everything Bohemia's pathing generator needs, ready to run: an empty mission on this map, a server
+    settings file, and one file to double-click that starts the game as the generator's data server and opens
+    the generator. Follows https://community.bistudio.com/wiki/DayZ:Generating_navigation_mesh"""
+    d = os.path.join(out_dir, f"Navmesh-{cls}")
+    md = os.path.join(d, f"empty.{cls}")
+    os.makedirs(md, exist_ok=True)
+    with open(os.path.join(md, "init.c"), "w", newline="") as f:
+        f.write("void main()\r\n{\r\n}\r\n\r\n"
+                "class CustomMission: MissionServer\r\n{\r\n"
+                "\toverride PlayerBase CreateCharacter(PlayerIdentity identity, vector pos, ParamsReadContext ctx, string characterName)\r\n\t{\r\n"
+                "\t\tEntity playerEnt;\r\n"
+                f"\t\tplayerEnt = GetGame().CreatePlayer(identity, characterName, Vector({spawn[0]:.0f}, 0, {spawn[2]:.0f}), 0, \"NONE\");\r\n"
+                "\t\tClass.CastTo(m_player, playerEnt);\r\n"
+                "\t\tGetGame().SelectPlayer(identity, m_player);\r\n"
+                "\t\treturn m_player;\r\n\t}\r\n\r\n"
+                "\toverride void StartingEquipSetup(PlayerBase player, bool clothesChosen)\r\n\t{\r\n"
+                "\t\tplayer.RemoveAllItems();\r\n\t}\r\n};\r\n\r\n"
+                "Mission CreateCustomMission(string path)\r\n{\r\n\treturn new CustomMission();\r\n}\r\n")
+    cfg = os.path.join(d, "ServerDZNV.cfg")
+    with open(cfg, "w", newline="") as f:
+        f.write('hostname = "Atlas navmesh";\r\npassword = "";\r\npasswordAdmin = "";\r\nmaxPlayers = 2;\r\n'
+                'verifySignatures = 0;\r\nforceSameBuild = 0;\r\ndisableVoN = 1;\r\ninstanceId = 97;\r\n'
+                'storageAutoFix = 1;\r\n\r\nclass Missions\r\n{\r\n\tclass DayZ\r\n\t{\r\n'
+                f'\t\ttemplate = "empty.{cls}";\r\n\t}};\r\n}};\r\n')
+    save_to = os.path.join(data_dir or out_dir, "navmesh", f"{cls}.nm")
+    os.makedirs(os.path.dirname(save_to), exist_ok=True)
+    mods = ";".join([mod_dir] + [m for m in extra_mods if m])
+    diag = os.path.join(paths.get("game") or "", "DayZDiag_x64.exe")
+    gen = find_tool(paths.get("tools") or "", "NavMeshGenerator.exe")
+    bat = os.path.join(out_dir, f"Make-navmesh-{cls}.bat")
+    with open(bat, "w", newline="") as f:
+        f.write("@echo off\r\n"
+                f"echo Making the AI pathing file for {cls}.\r\n"
+                "echo 1. A game window opens as the data server. Leave it open.\r\n"
+                "echo 2. The NavMesh Generator opens. Menu Generation, Connect Data Server. Then Generation, Start generation.\r\n"
+                "echo 3. When it reaches 100 percent: File, Save NavMesh, and save it as:\r\n"
+                f"echo      {save_to}\r\n"
+                "echo 4. Close both windows, then press Update on the map in Atlas.\r\n"
+                "echo.\r\n"
+                f'cd /d "{paths.get("game") or ""}"\r\n'
+                f'start "" "{diag}" -server "-mod={mods}" -startNavmeshDataServer -port=2302 "-config={cfg}" "-mission={md}" '
+                f'"-profiles={os.path.join(d, "profile")}"\r\n'
+                "timeout /t 25 >nul\r\n"
+                + (f'start "" "{gen}"\r\n' if gen else
+                   "echo The NavMesh Generator was not found in DayZ Tools. Open it from the DayZ Tools launcher.\r\n")
+                + "pause\r\n")
+    return bat, save_to
+
+
 def list_pbo(path):
     """Names inside a PBO, for checking what the packer produced."""
     names = []
