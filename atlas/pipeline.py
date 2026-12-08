@@ -11,7 +11,7 @@ import numpy as np
 from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 
-VERSION = "1.2"
+VERSION = "1.2.1"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")

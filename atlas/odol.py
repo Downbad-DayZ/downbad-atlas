@@ -372,9 +372,12 @@ def _uv_set(r, v):
 
 def _lod(r, v):
     """One level of detail: (points Nx3 float32 as stored, triangles Mx3 uint32, texture index per triangle, textures)."""
+    proxy_sections = set()
     for _ in range(r.i32()):                 # proxies (doors, furniture and so on): not drawn
         r.z()
-        r.skip(48 + 4 + 8 + (4 if v >= 40 else 0))
+        r.skip(48 + 4 + 8)
+        if v >= 40:
+            proxy_sections.add(r.i32())      # the marker triangle of a proxy sits in its own section
     r.skip(4 * r.i32())
     for _ in range(r.i32()):
         r.skip(4 * r.i32())
@@ -456,13 +459,18 @@ def _lod(r, v):
     raw, n = r.carray(12)
     pts = np.frombuffer(raw, dtype="<f4", count=n * 3).reshape(n, 3).copy()
     face_tex = np.full(len(offs), -1, np.int32)
+    marker = np.zeros(len(offs), bool)
     offs_a = np.asarray(offs, np.int64)
-    for lower, upper, tex in sections:
-        face_tex[(offs_a >= lower) & (offs_a < upper)] = tex
+    for i, (lower, upper, tex) in enumerate(sections):
+        inside = (offs_a >= lower) & (offs_a < upper)
+        face_tex[inside] = tex
+        if i in proxy_sections:
+            marker[inside] = True            # a proxy's marker triangle is not part of the visible shape
     if tris:
         t = np.asarray(tris, np.int64)
         if int(t[:, :3].max()) >= n:
             raise BadModel("a face uses a point that does not exist")
+        t = t[~marker[t[:, 3]]]
         return pts, t[:, :3].astype("<u4"), face_tex[t[:, 3]], textures
     return pts, np.zeros((0, 3), "<u4"), np.zeros(0, np.int32), textures
 

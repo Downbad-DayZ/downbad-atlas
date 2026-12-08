@@ -34,8 +34,7 @@ def _lods(d):
             o += 4 + 64 + 4
             o = _asciiz(d, o)
             o = _asciiz(d, o)
-            if cnt in (3, 4) and all(i < n_pts for i in v[:cnt]):
-                faces.append(v[:cnt])
+            faces.append(v[:cnt] if cnt in (3, 4) and all(i < n_pts for i in v[:cnt]) else None)
         if d[o:o + 4] != b"TAGG":
             break
         o += 4
@@ -45,9 +44,13 @@ def _lods(d):
             o = _asciiz(d, o)
             name = d[s:o - 1]
             size, = struct.unpack_from("<I", d, o)
+            if name.lower().startswith(b"proxy:") and size == n_pts + n_faces:
+                for fi in np.flatnonzero(np.frombuffer(d, np.uint8, n_faces, o + 4 + n_pts)):
+                    faces[int(fi)] = None            # a proxy's marker triangle is not part of the visible shape
             o += 4 + size
             if name == b"#EndOfFile#":
                 break
+        faces = [f for f in faces if f is not None]
         res, = struct.unpack_from("<f", d, o)
         o += 4
         out.append((float(res), pts, faces))
@@ -151,7 +154,7 @@ def mesh_bytes(roots, rel, cache_dir=None):
                 break
         if not stamp:
             return None
-        cache = os.path.join(cache_dir, hashlib.sha1(f"3|{str(rel).lower()}|{stamp}".encode()).hexdigest() + ".bin")
+        cache = os.path.join(cache_dir, hashlib.sha1(f"4|{str(rel).lower()}|{stamp}".encode()).hexdigest() + ".bin")
         try:
             with open(cache, "rb") as f:
                 got = f.read()

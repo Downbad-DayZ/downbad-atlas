@@ -70,6 +70,8 @@ def read_dze(path):
 
 HUGS_GROUND = ("\\roads\\sidewalks\\", "\\roads\\panels\\", "garbage_ground")   # used when a model's own setting cannot be read
 _PLACEMENT = {}
+FLAT_PIECE = 0.6      # metres tall at most: what counts as pavement
+ON_LAND = 0.5         # metres from the land at most for a piece to count as lying on it
 
 
 def placement_of(model, work_drive):
@@ -201,12 +203,13 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
     changes = overrides(cls)
     changed = removed = 0
     models = (library or {}).get("models") or []
-    by_stem, size = {}, {}
+    by_stem, size, tall = {}, {}, {}
     for m in models:
         p = str(m.get("p", "")).lower()
         by_stem.setdefault(p.split("\\")[-1][:-4], p)
         try:
             size[p] = max(m["max"][0] - m["min"][0], m["max"][2] - m["min"][2])
+            tall[p] = m["max"][1] - m["min"][1]
         except (KeyError, TypeError, IndexError):
             pass
     classes = None
@@ -224,7 +227,7 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
         left = {}
         # pieces that follow the slope: how far above the land each model's own origin sits, measured on the
         # pieces that already lie on level ground in this file
-        lift, laid, ready = {}, 0, []
+        lift, laid, kept, ready = {}, 0, 0, []
         base = os.path.basename(path)
         for n_obj, (t, pos, ori, sc) in enumerate(data["objects"]):
             if len(pos) != 3 or len(ori) != 3:
@@ -273,17 +276,22 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
         if ground and follow:
             seen = {}
             for model, pos, ori, sc, _id, exact in ready:
-                if follows_slope(model, work_drive):
+                # only flat pieces (pavement, panels): a wall or a building is never leaned over
+                if tall.get(model, 0.0 if any(k in model for k in HUGS_GROUND) else 9.0) <= FLAT_PIECE and follows_slope(model, work_drive):
                     seen.setdefault(model, [])
                     if not exact:
                         seen[model].append(float(pos[1]) - float(ground(float(pos[0]), float(pos[2]))))
             lift = {m: float(np.median([d for d in v if abs(d) < 0.6] or [0.0])) for m, v in seen.items()}
         for model, pos, ori, sc, oid, exact in ready:
-            if model in lift:      # a piece moved by hand in the Studio keeps the height above the land it was given
-                up = float(pos[1]) - float(ground(float(pos[0]), float(pos[2]))) if exact else lift[model]
-                out["objects"].append((on_slope(pos, ori[0], sc, ground, up), model))
+            above = float(pos[1]) - float(ground(float(pos[0]), float(pos[2]))) if model in lift else 0.0
+            level = abs(float(ori[1])) < 0.5 and abs(float(ori[2])) < 0.5
+            # Laid along the slope only when the builder left it lying level on the land. A piece set on a platform,
+            # a pier or a raised floor, or one the builder tilted by hand, is baked exactly as saved.
+            if model in lift and level and abs(above - lift[model]) <= ON_LAND:
+                out["objects"].append((on_slope(pos, ori[0], sc, ground, above if exact else lift[model]), model))
                 laid += 1
             else:
+                kept += model in lift
                 out["objects"].append((matrix(pos, ori, sc), model))
             out["ids"].append(oid)
             out["yaws"].append(float(ori[0]))
@@ -291,8 +299,11 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
             if len(pos) == 3:
                 out["deleted"].append((float(pos[0]), float(pos[2])))
         if laid:
-            log(f"Edits: {laid:,} of them are pieces that follow the ground (pavement and the like: {len(lift)} kinds). They are "
-                "laid along the slope of the land, the way the editor shows them.")
+            log(f"Edits: {laid:,} pieces of pavement lying on the land ({len(lift)} kinds) are laid along its slope, "
+                "the way the editor shows them.")
+        if kept:
+            log(f"Edits: {kept:,} pieces of pavement sit on platforms, piers or raised floors, or were tilted by hand. "
+                "Those are built in exactly as saved.")
         log(f"Edits: {baked:,} objects from {os.path.basename(path)} are built into the map"
             + (f", {len(data['deleted'])} trees it removed are left out" if data["deleted"] else "") + ".")
     if changed or removed:
