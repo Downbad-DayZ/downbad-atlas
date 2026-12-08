@@ -135,6 +135,8 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
     n = h.shape[0]
     cls_name = class_name(spec["name"])
     prefix = f"{ROOT}\\{cls_name}"
+    import time as _time
+    spec["_build_stamp"] = int(_time.time()) % 2000000000      # this build's own number, readable from inside the game
     root = os.path.join(work_drive, ROOT, cls_name)
     d_world, d_data, d_src = (os.path.join(root, x) for x in ("world", "data", "source"))
     d_layers = os.path.join(d_data, "layers")
@@ -229,7 +231,7 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
             return float(ne - nw) / _c, float(ne - se) / _c
         ed = _edits.load(cls_name, library, log, game, ground=_ground_at, work_drive=work_drive, slope=_slope_at,
                          follow=spec.get("edits_follow_slope") is True,
-                         counter=spec.get("edits_counter_slope", True) is not False)  # towns and bases built by hand in Architect (.dze files)
+                         counter=spec.get("edits_counter_slope", True) is not False, record=0 if spec.get("_preview") else spec["_build_stamp"])  # towns and bases built by hand in Architect (.dze files)
         spec["_edit_clear"], spec["_edit_deleted"] = ed["clear"], ed["deleted"]
         if ed["pavement"] and spec.get("edits_fit_land", True) is not False:
             _edits.fit_land(h, spec["size_m"], ed["pavement"], log)
@@ -598,6 +600,7 @@ class CfgPatches
 		oceanMaterial = "{{11D1156E1D9DADF0}}Graphics/Materials/water/oceanold_samplemap.emat";
 		oceanNiceMaterial = "{{11D1156E1D9DADF0}}Graphics/Materials/water/oceanold_samplemap.emat";
 		oceanStormMaterial = "{{11D1156E1D9DADF0}}Graphics/Materials/water/oceanold_samplemap.emat";
+		atlasBuild = {int(spec.get("_build_stamp") or 0)};
 
 		class Navmesh
 		{{

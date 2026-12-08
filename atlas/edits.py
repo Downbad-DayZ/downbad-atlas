@@ -193,6 +193,100 @@ def counter_slope(mat, ground, reach=2.5, slope=None):
     return tuple(float(a) for a in out.reshape(9)) + tuple(float(a) for a in mat[9:12]), deg
 
 
+def _arc_head(path):
+    import json
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            head = json.loads(f.readline() or "{}")
+        return head if isinstance(head, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _rot(m12):
+    """A placement's three direction vectors as the columns of a 3x3 matrix."""
+    return np.asarray(m12[:9], dtype=np.float64).reshape(3, 3).T
+
+
+def learn_lean(path, n_objects, arc, log, arc_head=None):
+    """What the game really did to each built-in object, measured in the game itself.
+
+    Architect 2.5 saves, for every object standing over sloping land, the transform of its twin that is already part
+    of the map ("b"). Atlas kept what it wrote into the map for that object (<name>.built.npy). The difference between
+    the two is exactly the lean (and the small change of height) the game gave that piece at that spot, whatever rule
+    it uses. It is kept in <name>.lean.npz and undone on every later build. Returns {object number: (lean 3x3, dy)}."""
+    built_p, lean_p = path[:-4] + ".built.npy", path[:-4] + ".lean.npz"
+    lean = {}
+    try:
+        z = np.load(lean_p)
+        if int(z["n"]) == n_objects:
+            lean = {int(i): (L.reshape(3, 3), float(d)) for i, L, d in zip(z["idx"], z["lean"], z["dy"])}
+    except (OSError, ValueError, KeyError):
+        pass
+    # a measurement counts only when it was taken on the very build Atlas remembers writing (the build's own number,
+    # which Architect reads from inside the game), and only once
+    measured_on = int((arc_head or {}).get("build") or 0)
+    try:
+        with open(path[:-4] + ".built.txt") as f:
+            built_no, used_no = (int(v) for v in (f.read().split() + ["0", "0"])[:2])
+    except (OSError, ValueError):
+        built_no, used_no = 0, 0
+    if not arc or not measured_on or measured_on != built_no or measured_on == used_no:
+        if arc and measured_on and built_no and measured_on not in (built_no, used_no) and any(r.get("b") for r in arc):
+            log(f"Note: the measurements in {os.path.basename(path)[:-4]}.arc were taken on an older build of this map, so "
+                "they are not used. To measure this build: start it, open the edit in Architect and press Save.")
+        return lean
+    try:
+        prev = np.load(built_p)
+    except (OSError, ValueError):
+        return lean
+    if prev.shape != (n_objects, 12):
+        return lean
+    try:
+        with open(path[:-4] + ".built.txt", "w") as f:
+            f.write(f"{built_no} {measured_on}")
+    except OSError:
+        pass
+    got, tilt, rise = 0, [], []
+    for i, r in enumerate(arc):
+        b = r.get("b") or []
+        if len(b) != 12 or not np.isfinite(prev[i]).all():
+            continue
+        s = prev[i].astype(np.float64)
+        if abs(b[9] - s[9]) > 0.5 or abs(b[11] - s[11]) > 0.5 or abs(b[10] - s[10]) > 1.5:
+            continue                   # not the same object
+        try:
+            L = _rot(b) @ np.linalg.inv(_rot(s))
+        except np.linalg.LinAlgError:
+            continue
+        ang = math.degrees(math.acos(max(-1.0, min(1.0, (float(np.trace(L)) - 1.0) / 2.0))))
+        if ang > 40.0 or abs(float(np.linalg.det(L)) - 1.0) > 0.05:
+            continue
+        dy = float(b[10] - s[10])
+        if ang < 0.02 and abs(dy) < 0.005:
+            lean.pop(i, None)          # the game left this one exactly as written
+        else:
+            lean[i] = (L, dy)
+        got += 1
+        want = r["x"]
+        tilt.append(math.degrees(math.acos(max(-1.0, min(1.0, float(np.dot(b[3:6], want[3:6]) /
+                                                                  (np.linalg.norm(b[3:6]) * np.linalg.norm(want[3:6]) or 1.0)))))))
+        rise.append(abs(float(b[10] - want[10])))
+    if got:
+        idx = sorted(lean)
+        try:
+            np.savez(lean_p, n=n_objects, idx=np.asarray(idx, np.int64),
+                     lean=np.asarray([lean[i][0].reshape(9) for i in idx], np.float64).reshape(len(idx), 9),
+                     dy=np.asarray([lean[i][1] for i in idx], np.float64))
+        except OSError:
+            pass
+        log(f"Edits: {os.path.basename(path)[:-4]}: {got:,} built-in objects were measured in the game. Before this build they "
+            f"were off from the editor by {float(np.median(tilt)):.2f} degrees of tilt and {100 * float(np.median(rise)):.1f} cm of "
+            f"height on average (worst {max(tilt):.1f} degrees, {100 * max(rise):.0f} cm). {len(lean):,} of them are leaned by the "
+            "game; that is now undone piece by piece.")
+    return lean
+
+
 def _calibrate(ready, ground, slope, log, name):
     """Check Atlas's reading of the land's slope against the game's own, object by object, and use whichever way
     of reading it matches the game best. Also says where the land is no longer what the build was made on."""
@@ -364,7 +458,8 @@ def save_placed(cls, items):
     return len(keep)
 
 
-def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=None, follow=True, counter=False, slope=None):
+def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=None, follow=True, counter=False, slope=None,
+         record=False):
     """Everything from the edit files of this map: objects for the map file, discs the forest must keep out of,
     trees the editor removed, and the leftovers for the server."""
     out = dict(objects=[], clear=[], deleted=[], server=[], files=0, ids=[], yaws=[], pavement=[])
@@ -463,8 +558,24 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
                         seen[model].append(float(pos[1]) - float(ground(float(pos[0]), float(pos[2]))))
             lift = {m: float(np.median([d for d in v if abs(d) < 0.6] or [0.0])) for m, v in seen.items()}
         use_slope = _calibrate(ready, ground, slope, log, base) if arc else slope
+        lean = learn_lean(path, len(data["objects"]), arc, log, _arc_head(path[:-4] + ".arc")) if record else {}
+        wrote = np.full((len(data["objects"]), 12), np.nan, np.float32) if record else None
+        measured = 0
         for model, pos, ori, sc, oid, exact, a in ready:
             saved = tuple(float(v) for v in a["x"]) if a and not a.get("_plain") else None     # the game's own transform, when Architect saved it
+            num = int(oid.rsplit("#", 1)[1])
+            if num in lean and not exact:
+                # measured in the game: undo exactly the lean and the change of height this piece gets at this spot
+                L, dy = lean[num]
+                base_m = saved or matrix(pos, ori, sc)
+                R = np.linalg.inv(L) @ _rot(base_m)
+                m12 = tuple(float(v) for v in R.T.reshape(9)) + (base_m[9], base_m[10] - dy, base_m[11])
+                out["objects"].append((m12, model))
+                wrote[num] = m12
+                measured += 1
+                out["ids"].append(oid)
+                out["yaws"].append(float(ori[0]))
+                continue
             above = float(pos[1]) - float(ground(float(pos[0]), float(pos[2]))) if model in lift else 0.0
             level = abs(float(ori[1])) < 0.5 and abs(float(ori[2])) < 0.5
             # Laid along the slope only when the builder left it lying level on the land. A piece set on a platform,
@@ -489,6 +600,24 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
                                             0.5 * size.get(model, 5.0) * (sc or 1.0)))
             out["ids"].append(oid)
             out["yaws"].append(float(ori[0]))
+        if record:
+            start = len(out["objects"]) - sum(1 for r_ in ready if True)
+            for (m12, _mdl), oid_ in zip(out["objects"][start:], out["ids"][start:]):
+                wrote[int(oid_.rsplit("#", 1)[1])] = m12
+            try:
+                np.save(path[:-4] + ".built.npy", wrote)       # what went into the map, to compare with the game later
+                used = 0
+                try:
+                    with open(path[:-4] + ".built.txt") as f:
+                        used = int((f.read().split() + ["0", "0"])[1])
+                except (OSError, ValueError):
+                    pass
+                with open(path[:-4] + ".built.txt", "w") as f:
+                    f.write(f"{int(record)} {used}")
+            except OSError:
+                pass
+            if measured:
+                log(f"Edits: {measured:,} pieces are built in using their measurement from the game.")
         for t, pos in data["deleted"]:
             if len(pos) == 3:
                 out["deleted"].append((float(pos[0]), float(pos[2])))
