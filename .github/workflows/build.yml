@@ -35,6 +35,15 @@ jobs:
             exit 1
           }
 
+      - name: Check the window shortcut can be made
+        shell: pwsh
+        run: |
+          $env:ATLAS_LNK = "$env:RUNNER_TEMP\Atlas window.lnk"; $env:ATLAS_BROWSER = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"; $env:ATLAS_ARGS = "--app=http://127.0.0.1:8765/ --window-size=1500,950"
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command '$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:ATLAS_LNK);$s.TargetPath=$env:ATLAS_BROWSER;$s.Arguments=$env:ATLAS_ARGS;$s.Save()'
+          if (-not (Test-Path $env:ATLAS_LNK)) { Write-Error "The shortcut was not made."; exit 1 }
+          $r = (New-Object -ComObject WScript.Shell).CreateShortcut($env:ATLAS_LNK); Write-Host $r.TargetPath $r.Arguments
+          if ($r.Arguments -notmatch "--app=http://127.0.0.1:8765/") { Write-Error "The shortcut lost its arguments."; exit 1 }
+
       - name: Check the server mission writer
         run: python tests/check_mission.py "${{ runner.temp }}/mission_check"
 

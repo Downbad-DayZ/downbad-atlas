@@ -392,6 +392,7 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
   <label style="margin-top:12px;display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="signMods" style="width:auto;margin-top:3px"><span><b>Sign the mod.</b> Most servers only accept signed mods. Atlas makes a key in your name the first time (it uses "Your name or team" above) and signs every build with it. The public half (.bikey) is put in the mod's Keys folder for server owners. <button class="ghost" style="padding:2px 10px" onclick="api('/api/open',{what:'keys',cls:'x'}).catch(e=>alert('No key has been made yet. One is made on the next build.'))">Open my keys folder</button><br>Back that folder up, and never share the .biprivatekey file.</span></label>
   <label style="margin-top:12px;display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="fastPack" style="width:auto;margin-top:3px"><span><b>Fast packing.</b> Atlas converts ground pictures itself, several at a time, and on an update only converts the ones that changed. Much quicker than the standard DayZ Tools packer, which converts everything every time. If a map's ground ever looks wrong in the game, switch this off and update the map again.</span></label>
   <label style="margin-top:12px;display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="srvMission" style="width:auto;margin-top:3px"><span><b>Write a server mission.</b> Every build also writes a complete server mission for the map (loot economy, player spawns, vehicles, infected, animals, loot zones) into the output folder under Missions. Your own changes to its loot tables are never overwritten.</span></label>
+  <label style="margin-top:12px;display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="ownWin" style="width:auto;margin-top:3px"><span><b>Open Atlas in its own window.</b> Switch this off to open Atlas as a tab in your usual browser instead. If the window ever shows a blank page, close it and go to <b>http://127.0.0.1:8765</b> in your browser: Atlas is still running.</span></label>
   <h3>Understanding detailed descriptions (optional)</h3>
   <p class="sub" style="margin:0 0 8px">"Plan it" on the New map tab reads simple wording and counts by itself. With your own Anthropic API key it understands long, detailed descriptions. The key is stored only in settings.json on this PC and sent only to Anthropic. Usage is billed to your Anthropic account.</p>
   <label>Anthropic API key</label>
@@ -441,7 +442,7 @@ function showStatus(s){
   $('checks').innerHTML=s.checks.map(c=>'<li class="'+(c.ok?'okc':'badc')+'">'+(c.ok?'&#10003; ':'&#10007; ')+esc(c.text)+'</li>').join('');
   const st=s.settings; $('keyHint').textContent=st.has_key?'A key is saved ('+st.key_hint+'). Leave blank to keep it.':'No key saved. Without one, the built-in reader handles counts and simple wording.';
   $('afolders').value=st.asset_folders||''; showLib(s.library);
-  $('author').value=st.author||''; $('bundle').checked=!!st.bundle_mods; $('signMods').checked=!!st.sign_mods; $('fastPack').checked=!!st.fast_pack; $('srvMission').checked=!!st.server_mission; $('dataDir').textContent=s.data_dir||'';
+  $('author').value=st.author||''; $('bundle').checked=!!st.bundle_mods; $('signMods').checked=!!st.sign_mods; $('fastPack').checked=!!st.fast_pack; $('srvMission').checked=!!st.server_mission; $('ownWin').checked=!!st.own_window; $('dataDir').textContent=s.data_dir||'';
   $('quitBtn').classList.toggle('hide',!s.installed);
   showUpdate(s);
   $('model').value=st.model; $('outdir').value=st.output_dir; $('wd').value=st.work_drive; $('tools').value=st.tools_dir; $('game').value=st.game_dir;
@@ -672,7 +673,7 @@ async function quitAtlas(){
 }
 async function openSettings(){ showStatus(await api('/api/status')); $('key').value=''; dlg.showModal(); }
 async function saveSettings(){
-  const body={asset_folders:$('afolders').value,model:$('model').value,output_dir:$('outdir').value,work_drive:$('wd').value,tools_dir:$('tools').value,game_dir:$('game').value,author:$('author').value,bundle_mods:$('bundle').checked,sign_mods:$('signMods').checked,fast_pack:$('fastPack').checked,server_mission:$('srvMission').checked};
+  const body={asset_folders:$('afolders').value,model:$('model').value,output_dir:$('outdir').value,work_drive:$('wd').value,tools_dir:$('tools').value,game_dir:$('game').value,author:$('author').value,bundle_mods:$('bundle').checked,sign_mods:$('signMods').checked,fast_pack:$('fastPack').checked,server_mission:$('srvMission').checked,own_window:$('ownWin').checked};
   if($('key').value.trim()) body.api_key=$('key').value.trim();
   await api('/api/settings',body); showStatus(await api('/api/status')); $('key').value=''; $('setSaved').innerHTML='<span class="okc">Saved.</span>'; setTimeout(()=>$('setSaved').textContent='',2500);
 }

@@ -198,7 +198,7 @@ def public_settings(s):
                 mod_share=int(s.get("mod_share", 50)), mod_trees=bool(s.get("mod_trees")),
                 bundle_mods=bool(s.get("bundle_mods", not _dirs.FROZEN)), author=s.get("author") or "",
                 sign_mods=s.get("sign_mods", True) is not False, fast_pack=s.get("fast_pack", True) is not False,
-                server_mission=s.get("server_mission", True) is not False,
+                server_mission=s.get("server_mission", True) is not False, own_window=s.get("own_window", True) is not False,
                 asset_folders=s.get("asset_folders") or "", work_drive=s.get("work_drive") or "P:\\", tools_dir=s.get("tools_dir") or "", game_dir=s.get("game_dir") or "")
 
 
@@ -424,7 +424,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(dict(error="That folder does not exist yet."), 400)
             if path == "/api/settings":
                 s = load_settings()
-                for k in ("bundle_mods", "sign_mods", "fast_pack", "server_mission"):
+                for k in ("bundle_mods", "sign_mods", "fast_pack", "server_mission", "own_window"):
                     if k in data:
                         s[k] = bool(data[k])
                 if "author" in data:
@@ -580,19 +580,48 @@ def _find_running(port):
 
 
 def _open(url):
-    """Show Atlas in its own window when Edge or Chrome is installed (no address bar or tabs), else in the default browser."""
+    """Show Atlas in its own window when Edge or Chrome is installed (no address bar or tabs), else in the default
+    browser.
+
+    The installed program runs as administrator, and a browser started directly by an administrator program shows
+    a blank white page. So the browser is started through Windows Explorer instead, which always starts things as
+    the ordinary user: first a shortcut to the browser in "app window" form, and if that cannot be made, the
+    address itself, which opens in the default browser."""
     if sys.platform == "win32" and _dirs.FROZEN:
         import subprocess
+        flags = 0x08000000
+        explorer = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "explorer.exe")
         roots = [os.environ.get(k) for k in ("ProgramFiles(x86)", "ProgramFiles", "LocalAppData")]
+        browser = ""
         for rel in (r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"):
             for root in roots:
                 exe = os.path.join(root, rel) if root else ""
-                if exe and os.path.isfile(exe):
-                    try:
-                        subprocess.Popen([exe, f"--app={url}", "--window-size=1500,950"])
-                        return
-                    except OSError:
-                        pass
+                if exe and os.path.isfile(exe) and not browser:
+                    browser = exe
+        if browser and load_settings().get("own_window", True) is not False:
+            try:
+                lnk = os.path.join(APP_DIR, "Atlas window.lnk")
+                if os.path.isfile(lnk):
+                    os.remove(lnk)
+                ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:ATLAS_LNK);"
+                      "$s.TargetPath=$env:ATLAS_BROWSER;$s.Arguments=$env:ATLAS_ARGS;$s.Save()")
+                env = dict(os.environ, ATLAS_LNK=lnk, ATLAS_BROWSER=browser, ATLAS_ARGS=f"--app={url} --window-size=1500,950")
+                subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps],
+                               env=env, creationflags=flags, timeout=25, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if os.path.isfile(lnk):
+                    subprocess.Popen([explorer, lnk])
+                    print("Opened Atlas in its own window (through Explorer).")
+                    return
+                print("The window shortcut could not be made; opening the default browser instead.")
+            except (OSError, subprocess.SubprocessError) as e:
+                print(f"Own window failed ({e}); opening the default browser instead.")
+        try:
+            subprocess.Popen([explorer, url])
+            print("Opened Atlas in the default browser (through Explorer).")
+            return
+        except OSError as e:
+            print(f"Explorer could not open the address ({e}).")
     webbrowser.open(url)
 
 
