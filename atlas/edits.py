@@ -117,7 +117,7 @@ def on_slope(pos, yaw_deg, scale, ground, lift=0.0, reach=2.5):
     return tuple(float(v) for v in np.concatenate([side * sc, up * sc, fwd * sc, p]))
 
 
-def counter_slope(mat, ground, reach=2.5):
+def counter_slope(mat, ground, reach=2.5, slope=None):
     """The same placement, turned back by the slope of the land under it.
 
     Models whose own "placement" setting says slope (pavement, kerbs, many walls and fences) are leaned to the
@@ -126,8 +126,11 @@ def counter_slope(mat, ground, reach=2.5):
     in the built map. Turning each piece the opposite way first cancels the lean, so the piece ends up exactly as
     the editor file has it. Returns (matrix, slope in degrees)."""
     x, z = float(mat[9]), float(mat[11])
-    gx = (ground(x + reach, z) - ground(x - reach, z)) / (2 * reach)
-    gz = (ground(x, z + reach) - ground(x, z - reach)) / (2 * reach)
+    if slope:                       # the slope of the one land triangle the piece's centre is over, as the game takes it
+        gx, gz = slope(x, z)
+    else:
+        gx = (ground(x + reach, z) - ground(x - reach, z)) / (2 * reach)
+        gz = (ground(x, z + reach) - ground(x, z - reach)) / (2 * reach)
     n = np.array([-gx, 1.0, -gz]); n /= np.linalg.norm(n)
     deg = math.degrees(math.acos(max(-1.0, min(1.0, float(n[1])))))
     if deg < 0.15 or deg > 30.0:        # level, or a cliff face where leaning makes no sense: leave as saved
@@ -263,7 +266,7 @@ def save_placed(cls, items):
     return len(keep)
 
 
-def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=None, follow=True, counter=False):
+def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=None, follow=True, counter=False, slope=None):
     """Everything from the edit files of this map: objects for the map file, discs the forest must keep out of,
     trees the editor removed, and the leftovers for the server."""
     out = dict(objects=[], clear=[], deleted=[], server=[], files=0, ids=[], yaws=[], pavement=[])
@@ -360,7 +363,7 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
                 out["objects"].append((on_slope(pos, ori[0], sc, ground, above if exact else lift[model]), model))
                 laid += 1
             elif counter and ground and follows_slope(model, work_drive):
-                m12, deg = counter_slope(matrix(pos, ori, sc), ground)
+                m12, deg = counter_slope(matrix(pos, ori, sc), ground, slope=slope)
                 out["objects"].append((m12, model))
                 countered += deg >= 0.15
                 steepest = max(steepest, deg)

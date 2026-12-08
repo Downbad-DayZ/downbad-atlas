@@ -212,7 +212,18 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
             c0, r0 = int(fc), int(fr)
             u, v = fc - c0, fr - r0
             return (_h[r0, c0] * (1 - u) + _h[r0, c0 + 1] * u) * (1 - v) + (_h[r0 + 1, c0] * (1 - u) + _h[r0 + 1, c0 + 1] * u) * v
-        ed = _edits.load(cls_name, library, log, game, ground=_ground_at, work_drive=work_drive,
+        def _slope_at(x, z, _h=h, _n=h.shape[0], _c=spec["size_m"] / h.shape[0]):
+            """East and north slope of the land triangle over this point. The game splits each square of land into
+            two triangles along the south-east to north-west diagonal and takes the land as flat on each."""
+            fc, fn = min(_n - 1.001, max(0.0, x / _c)), min(_n - 1.001, max(0.0, z / _c))
+            c0, k = int(fc), int(fn)
+            u, v = fc - c0, fn - k
+            rs = (_n - 1) - k                       # row of the square's south edge (row 0 is north)
+            sw, se, nw, ne = _h[rs, c0], _h[rs, c0 + 1], _h[rs - 1, c0], _h[rs - 1, c0 + 1]
+            if u <= 1.0 - v:
+                return float(se - sw) / _c, float(nw - sw) / _c
+            return float(ne - nw) / _c, float(ne - se) / _c
+        ed = _edits.load(cls_name, library, log, game, ground=_ground_at, work_drive=work_drive, slope=_slope_at,
                          follow=spec.get("edits_follow_slope") is True,
                          counter=spec.get("edits_counter_slope", True) is not False)  # towns and bases built by hand in Architect (.dze files)
         spec["_edit_clear"], spec["_edit_deleted"] = ed["clear"], ed["deleted"]
