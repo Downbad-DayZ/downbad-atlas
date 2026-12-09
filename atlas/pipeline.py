@@ -11,7 +11,7 @@ import numpy as np
 from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 
-VERSION = "1.6.6"
+VERSION = "1.6.7"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
@@ -535,6 +535,17 @@ def run_build(spec, settings, job):
                     "properly until this map has its own pathing file; the Guide's \"AI pathing\" steps make one.")
         app_dir = _dirs.DATA_DIR
         library = assets.load(app_dir)
+        if library is None and on_windows:
+            # first build on this PC: without the list of the game's trees, rocks and buildings the map comes out bare
+            job.log("First build: scanning the game's trees, rocks and buildings (about a minute, once)...")
+            try:
+                folders = [f.strip() for f in (settings.get("asset_folders") or "").replace(";", "\n").split("\n")
+                           if f.strip() and os.path.isdir(f.strip())]
+                assets.scan(paths["work_drive"], folders, job.log, lambda f: None, os.path.join(app_dir, "library"))
+                library = assets.load(app_dir)
+            except Exception as e:
+                job.log(f"WARNING: the asset scan did not finish ({e}). The map will have no trees, rocks or buildings; "
+                        "press Scan assets on the Assets tab, then update the map.")
         loc_dir = os.path.join(app_dir, "projects", export.class_name(s["name"]), "locations")
         if library is not None:
             library["_places"] = real_places() if s.get("copy_real") else []

@@ -59,7 +59,8 @@ def check_setup(settings):
     p = find_paths(settings)
     wd = p["work_drive"]
     has_wd = os.path.isdir(wd)
-    has_dz = os.path.isdir(os.path.join(wd, "DZ", "surfaces"))
+    lacking = missing_game_data(wd) if has_wd else ["DZ"]
+    has_dz = not lacking
     rows = [
         (bool(p["game"]), f"DayZ: {p['game']}" if p["game"] else
          "DayZ was not found. Install DayZ from Steam, or paste its folder into Settings (DayZ game folder)."),
@@ -70,10 +71,92 @@ def check_setup(settings):
          f"Work drive {wd} is not mounted. Open DayZ Tools and choose Tools > Mount the work drive (P:). "
          "If it is mounted and Atlas still cannot see it, close Atlas and start it again."),
         (has_dz, "Game data extracted on the work drive (DZ folder)" if has_dz else
-         "Game data is not on the work drive yet. In DayZ Tools choose Tools > Extract Game Data and let it finish "
-         "(a one-time step that takes a while)."),
+         ("Game data is not on the work drive yet." if lacking == ["DZ"] or "DZ\\surfaces" in lacking else
+          "Game data on the work drive is incomplete (missing: " + ", ".join(lacking) + "). The extract was probably "
+          "stopped before it finished.") +
+         " In DayZ Tools choose Tools > Extract Game Data and let it finish (a one-time step that takes a while)."),
     ]
+    if sys.platform == "win32":
+        st = steam_running()
+        if st is False:
+            rows.append((False, "Steam is not running. Bohemia's tools only work while Steam is open and signed in: "
+                                "start Steam, then try again."))
+        for label, folder in (("the work drive", wd if has_wd else ""), ("Atlas's output folder", output_dir(settings))):
+            try:
+                free = shutil.disk_usage(folder).free / 1073741824 if folder and os.path.isdir(folder) else None
+            except OSError:
+                free = None
+            if free is not None and free < 8:
+                rows.append((False, f"Only {free:.0f} GB is free on {label} ({folder}). A build needs about 8 GB of "
+                                    "working room; free some space, then try again."))
     return rows, p
+
+
+GAME_DATA = ("DZ\\surfaces", "DZ\\data", "DZ\\plants", "DZ\\rocks", "DZ\\structures", "DZ\\worlds\\chernarusplus")
+
+
+def missing_game_data(work_drive):
+    """The parts of the extracted game data a build cannot do without that are not on the work drive (or are empty)."""
+    out = []
+    for rel in GAME_DATA:
+        full = os.path.join(work_drive, rel)
+        try:
+            ok = os.path.isdir(full) and any(True for _ in os.scandir(full))
+        except OSError:
+            ok = False
+        if not ok:
+            out.append(rel)
+    return out
+
+
+def output_dir(settings):
+    from . import appdirs as _dirs
+    return settings.get("output_dir") or os.path.join(_dirs.DATA_DIR, "output")
+
+
+def _tasks(*names):
+    """Process ids of running programs with these file names (Windows), or None when that cannot be found out."""
+    if sys.platform != "win32":
+        return None
+    found = []
+    try:
+        for name in names:
+            out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {name}", "/NH", "/FO", "CSV"], capture_output=True,
+                                 text=True, timeout=20, creationflags=0x08000000).stdout
+            for line in out.splitlines():
+                cells = [c.strip('"') for c in line.split('","')]
+                if len(cells) > 1 and cells[0].strip('"').lower() == name.lower() and cells[1].isdigit():
+                    found.append((name, int(cells[1])))
+    except Exception:
+        return None
+    return found
+
+
+_STEAM = [0.0, None]
+
+
+def steam_running():
+    import time
+    if time.time() - _STEAM[0] > 20:           # the status panel asks every few seconds
+        t = _tasks("steam.exe")
+        _STEAM[:] = [time.time(), None if t is None else bool(t)]
+    return _STEAM[1]
+
+
+def stop_stale_tools(log):
+    """Bohemia's packer sometimes stays behind after a build that was closed or went wrong, and while it does every
+    later build stops the moment it starts. Atlas runs one build at a time, so any that is still there when a new
+    pack begins is left over: it is closed. Returns how many were closed."""
+    left = _tasks("binarize.exe", "binarize_x64.exe", "AddonBuilder.exe", "FileBank.exe") or []
+    for name, pid in left:
+        try:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=20, creationflags=0x08000000)
+        except Exception:
+            pass
+    if left:
+        log(f"Closed {len(left)} of Bohemia's packing tools left running by an earlier build ("
+            + ", ".join(sorted({n for n, _ in left})) + "); a leftover one stops every new build at once.")
+    return len(left)
 
 
 def setup_steps(settings, scanned):
@@ -81,7 +164,7 @@ def setup_steps(settings, scanned):
     p = find_paths(settings)
     wd = p["work_drive"]
     has_wd = os.path.isdir(wd)
-    has_dz = os.path.isdir(os.path.join(wd, "DZ", "surfaces"))
+    has_dz = has_wd and not missing_game_data(wd)
     return [
         dict(key="game", ok=bool(p["game"]), title="DayZ is installed",
              found=p["game"] or "",
@@ -102,11 +185,14 @@ def setup_steps(settings, scanned):
              how="In DayZ Tools choose Tools, then Extract Game Data. It copies the game's models and textures to "
                  "P:\\DZ so maps can be packed. This is a one-time step, needs about 20 GB free and can take "
                  "half an hour or more. Wait until it says it is finished."),
-        dict(key="library", ok=bool(scanned), title="Atlas has scanned the game's trees, rocks and buildings",
-             found="",
-             how="Open the Assets tab and press Scan assets. It takes under a minute. Without it Atlas can still "
-                 "shape land, but the map will have no trees or rocks."),
-    ]
+        dict(key="library", ok=True, title="Atlas has scanned the game's trees, rocks and buildings" if scanned else
+             "Atlas scans the game's trees, rocks and buildings on your first build",
+             found="" if scanned else "Nothing to do here.",
+             how="Nothing to do: Atlas does this by itself at the start of your first build (about a minute). You can "
+                 "also press Scan assets on the Assets tab, for example after adding mods."),
+    ] + ([dict(key="steam", ok=False, title="Steam is running", found="",
+               how="Bohemia's tools only work while Steam is open and signed in. Start Steam, then press Check again.")]
+         if sys.platform == "win32" and steam_running() is False else [])
 
 
 def find_vanilla_navmesh(work_drive, log=lambda t: None):
@@ -354,7 +440,7 @@ def _why_no_pbo(paths, temp, src, log):
         log(f"  ---- end of {full} ----")
         for line in tail:
             if line.strip():
-                log("    " + line.rstrip()[:300])
+                log("    " + line.rstrip()[:1500])
     if not found:
         log("  The tools wrote no log of their own in the last few minutes.")
     log("---- end of checks ----")
@@ -570,6 +656,7 @@ def pack(project, paths, out_dir, mod_name, log, author="", fast_cache=None, pro
         shutil.rmtree(staging, ignore_errors=True)
         os.makedirs(staging, exist_ok=True)
         base = [ab, src, staging, "-clear", f"-prefix={prefix}\\{part}", f"-project={paths['work_drive']}", f"-temp={temp}"]
+        stop_stale_tools(log)
         log(f"Packing {part} (this is the slow step; the tool converts every texture)...")
         code, text = _run(base + ["-binarizeAllTextures"], log)
         pbos = [f for f in os.listdir(staging) if f.lower().endswith(".pbo")]
