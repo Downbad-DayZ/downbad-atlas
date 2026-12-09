@@ -56,17 +56,15 @@ def read_heights(buf):
     running game's own ground to under a centimetre at 52,000 points."""
     try:
         from .odol import lzo_decompress
-        ver, = struct.unpack_from("<I", buf, 4)
-        p = 8
-        if buf[8:12] == b"0FNE":
-            p = 17
-        elif ver >= 25:
-            p += 4
-        lx, ly, mx, my = struct.unpack_from("<4I", buf, p)
-        p += 16
-        layer_cell, = struct.unpack_from("<f", buf, p)
-        p += 4
-        if not (64 <= mx <= 8192 and mx == my and 0 < lx <= mx and 1.0 <= layer_cell <= 400.0):
+        # the land's sizes sit a few bytes into the file, at a spot that moves between versions: find them by fit
+        p = None
+        for q in range(8, 33):
+            lx, ly, mx, my = struct.unpack_from("<4I", buf, q)
+            layer_cell, = struct.unpack_from("<f", buf, q + 16)
+            if 64 <= mx <= 8192 and mx == my and lx == ly and 0 < lx <= mx and mx % lx == 0 and 1.0 <= layer_cell <= 400.0:
+                p = q + 20
+                break
+        if p is None:
             return None
 
         def node(q, depth=0):
@@ -205,6 +203,7 @@ def read_world(path, log=print, progress=lambda f: None):
         _LAND.pop(os.path.abspath(path), None)
         log("The land could not be read from this file, so each place's ground is worked out from the objects on it "
             "(less exact).")
+        log("  (For the Atlas maker, the start of this file: " + bytes(buf[:64]).hex() + ")")
     progress(0.7)
     return models, objs
 

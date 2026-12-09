@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.10.3"
+VERSION = "1.10.4"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
