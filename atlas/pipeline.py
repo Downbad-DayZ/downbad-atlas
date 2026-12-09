@@ -11,7 +11,7 @@ import numpy as np
 from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 
-VERSION = "1.6.4"
+VERSION = "1.6.5"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
@@ -641,6 +641,11 @@ def run_build(spec, settings, job):
                     job.log("WARNING: no installed mod provides: " + ", ".join(missing) +
                             ". Objects from them will be invisible in game until that mod is installed and loaded.")
                 result["needs_mods"] = names
+            try:
+                from . import ground as _ground
+                _ground.pack_step_sounds(mod, cls, f"dba_{cls}_world", s.get("_step_sounds"), job.log)
+            except Exception as e:
+                job.log(f"WARNING: footstep sounds for the custom ground could not be added ({e}).")
             try:
                 build.pack_navmesh(own_nav, mod, proj["prefix"], cls, job.log)     # before signing, so it is signed too
             except Exception as e:

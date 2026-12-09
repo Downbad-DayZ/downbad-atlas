@@ -449,3 +449,21 @@ def step_sounds(used, game, log=print):
     log(f"Ground sounds: footsteps for {len(used)} custom ground{'s' if len(used) != 1 else ''} added to {done} of the "
         "game's step tables (people, infected and animals).")
     return ("class CfgSoundTables\r\n{\r\n\tclass CfgStepSoundTables\r\n\t{\r\n" + "".join(out) + "\t};\r\n};\r\n", addons)
+
+
+def pack_step_sounds(mod_dir, cls, world_addon, steps, log=print):
+    """Puts the footstep entries in <map>_x_steps.pbo, a plain settings pack that loads after the game's sounds
+    and after the map. Removes a pack left by an earlier build when there is nothing to put in it."""
+    from . import unpack
+    dest = os.path.join(mod_dir, "Addons", f"{cls}_x_steps.pbo")
+    text, addons = steps or ("", [])
+    if not text:
+        if os.path.isfile(dest):
+            os.remove(dest)
+        return False
+    need = sorted(set(addons) | ({world_addon} if world_addon else set()))
+    cfg = ("// Written by DownBad Atlas: footstep sounds for this map's own ground textures. Rewritten on every build.\r\n"
+           "class CfgPatches\r\n{\r\n\tclass dba_" + cls + "_steps\r\n\t{\r\n\t\tunits[] = {};\r\n\t\tweapons[] = {};\r\n"
+           "\t\trequiredVersion = 0.1;\r\n\t\trequiredAddons[] = {" + ", ".join(f'"{a}"' for a in need) + "};\r\n\t};\r\n};\r\n\r\n" + text)
+    unpack._write_pbo(dest, f"dba_{cls}_steps", {"config.cpp": (None, 0, 0, 0, 0)}, {"config.cpp": cfg.encode("latin-1", "replace")})
+    return True
