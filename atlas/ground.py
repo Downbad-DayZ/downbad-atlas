@@ -9,7 +9,9 @@ Each value is the start of the file names: Atlas looks for <start>_Albedo, <star
 Kinds of ground: beach, dirt, grass, tall_grass, forest, rock."""
 import json
 import os
+import re
 import shutil
+import struct
 
 import numpy as np
 from PIL import Image
@@ -350,3 +352,100 @@ def mark_baked(cls, log=lambda m: None):
     if done:
         log(f"{done:,} brush marks are now part of the map. Architect hides them (press H in F7 to see or erase them).")
     return done
+
+
+_STEPS = {}   # game folder -> (tables, addon names): read once per run
+
+
+def _game_step_tables(game):
+    """The game's own footstep tables: {table name: {ground name in lower case: (entry name, [sounds])}} and the
+    names of the game addons that hold them. Read from the game's packed settings, so it always matches the
+    installed game version."""
+    if game in _STEPS:
+        return _STEPS[game]
+    from . import rap, unpack
+    tables, addons = {}, set()
+    folder = os.path.join(game or "", "Addons")
+    for pbo in (unpack.find_pbos(folder) if os.path.isdir(folder) else []):
+        try:
+            with open(pbo, "rb") as f:
+                props, entries, data_at = unpack.read_header(f)
+        except (OSError, struct.error):
+            continue
+        pos = data_at
+        for name, packing, orig, size in entries:
+            here = pos
+            pos += size
+            if not size or name.replace("/", "\\").lower().split("\\")[-1] != "config.bin":
+                continue
+            try:
+                data = unpack._read_entry((pbo, here, size, packing, orig))
+                if b"CfgStepSoundTables" not in data:
+                    continue
+                root = rap.read(data)
+            except Exception:
+                continue
+            st = rap.find(rap.find(root, "CfgSoundTables") or rap.Cls(), "CfgStepSoundTables")
+            if st is None:
+                continue
+            found = False
+            for tname, table in st.items():
+                if not isinstance(table, rap.Cls):
+                    continue
+                for ename, e in table.items():
+                    if not isinstance(e, rap.Cls):
+                        continue
+                    surf = next((v for k, v in e.items() if k.lower() == "surface" and isinstance(v, str)), None)
+                    sets = next((v for k, v in e.items() if k.lower() == "soundsets" and isinstance(v, list)), None)
+                    if surf and sets and all(isinstance(x, str) for x in sets):
+                        tables.setdefault(tname, {}).setdefault(surf.lower(), (ename, sets))
+                        found = True
+            if found:
+                for k, v in (rap.find(root, "CfgPatches") or {}).items():
+                    if isinstance(v, rap.Cls) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k):
+                        addons.add(k)
+    _STEPS[game] = (tables, sorted(addons))
+    return _STEPS[game]
+
+
+def step_sounds(used, game, log=print):
+    """Footsteps for the custom grounds. The game picks the sound of a step by the name of the ground, from tables
+    that list every ground one by one, for people, infected and animals, for each way of moving and kind of shoe.
+    A ground of your own is in none of them, so walking on it is silent. This gives each custom ground the same
+    entry, in every table, as the stock ground it behaves like. Returns (settings text, game addons it needs)."""
+    if not used:
+        return "", []
+    try:
+        tables, addons = _game_step_tables(game)
+    except Exception as e:
+        tables, addons = {}, []
+        log(f"Note: the game's footstep tables could not be read ({e}).")
+    if not tables:
+        log("WARNING: the game's footstep tables were not found, so custom ground will be silent to walk on. "
+            "Check the game folder in Settings.")
+        return "", []
+    ident = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+    out, done, short = [], 0, set()
+    for tname in sorted(tables):
+        if not ident.fullmatch(tname):
+            continue
+        rows = ""
+        for name in used:
+            base = BASE[NAMES[name]["role"]].lower()
+            got = tables[tname].get(base)
+            if got is None:
+                short.add(base)
+                continue
+            ename, sets = got
+            entry = (ename if ident.fullmatch(ename) else "step") + "_" + name
+            rows += (f"\t\t\tclass {entry}\r\n\t\t\t{{\r\n\t\t\t\tsurface = \"{name}\";\r\n"
+                     f"\t\t\t\tsoundSets[] = {{{', '.join(chr(34) + x + chr(34) for x in sets)}}};\r\n\t\t\t}};\r\n")
+        if rows:
+            done += 1
+            out.append(f"\t\tclass {tname}\r\n\t\t{{\r\n{rows}\t\t}};\r\n")
+    if not out:
+        log("WARNING: none of the game's footstep tables list the stock grounds, so custom ground will be silent.")
+        return "", []
+    log(f"Ground sounds: footsteps for {len(used)} custom ground{'s' if len(used) != 1 else ''} added to {done} of the "
+        "game's step tables (people, infected and animals).")
+    return ("class CfgSoundTables\r\n{\r\n\tclass CfgStepSoundTables\r\n\t{\r\n" + "".join(out) + "\t};\r\n};\r\n", addons)
