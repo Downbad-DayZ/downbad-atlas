@@ -291,6 +291,75 @@ def add_layer_materials(pbo_path, layers_dir, log):
     return added
 
 
+def _why_no_pbo(paths, temp, src, log):
+    """Addon Builder says next to nothing when Bohemia's Binarize stops. This writes what Atlas can find out into
+    the build log: whether the things Binarize needs are there, and the end of any log the tools wrote themselves."""
+    import time
+    log("---- Why it may have stopped: checks by Atlas ----")
+    wd = paths.get("work_drive") or "P:\\"
+    for rel, what in (("DZ\\worlds\\chernarusplus\\world", "the stock world this map builds on"),
+                      ("DZ\\surfaces", "the stock ground"), ("DZ\\data", "the game's core data"),
+                      ("bin", "the game's core settings (bin)")):
+        full = os.path.join(wd, rel)
+        n = len(os.listdir(full)) if os.path.isdir(full) else -1
+        log(f"  {'ok     ' if n > 0 else 'MISSING'} {full}  ({what})" + ("" if n > 0 else
+            ": in DayZ Tools choose Tools > Extract Game Data and let it finish"))
+    try:
+        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq steam.exe", "/NH"], capture_output=True, text=True,
+                             timeout=15, creationflags=0x08000000 if sys.platform == "win32" else 0).stdout
+        log("  " + ("ok      Steam is running" if "steam.exe" in out.lower() else
+                    "MISSING Steam is not running: Bohemia's tools need Steam open and signed in"))
+    except Exception:
+        pass
+    try:
+        free = shutil.disk_usage(temp).free / 1073741824
+        log(f"  {'ok     ' if free > 6 else 'LOW    '} {free:.0f} GB free where the tools work ({temp})")
+    except OSError:
+        pass
+    wrp = [f for f in os.listdir(src) if f.lower().endswith(".wrp")] if os.path.isdir(src) else []
+    for f in wrp:
+        log(f"  world file {f}: {os.path.getsize(os.path.join(src, f)) / 1048576:.0f} MB")
+    # logs the tools wrote in the last few minutes
+    local = os.environ.get("LOCALAPPDATA") or ""
+    places = [temp, os.path.join(paths.get("tools") or "", "Bin", "Binarize"), os.path.join(paths.get("tools") or "", "Bin", "Logs"),
+              os.path.join(local, "DayZ"), os.path.join(local, "DayZ Tools"), os.path.join(local, "Binarize"),
+              os.environ.get("TEMP") or ""]
+    now, found = time.time(), []
+    for place in places:
+        if not place or not os.path.isdir(place):
+            continue
+        depth0 = place.rstrip("\\/").count(os.sep)
+        for root, dirs, files in os.walk(place):
+            if root.count(os.sep) - depth0 >= 3:
+                dirs[:] = []
+            for fn in files:
+                own = place == temp or place.startswith(paths.get("tools") or "\x00")
+                if fn.lower().endswith((".log", ".rpt", ".mdmp")) and (own or "binar" in fn.lower()):   # nothing unrelated
+                    full = os.path.join(root, fn)
+                    try:
+                        if now - os.path.getmtime(full) < 300:
+                            found.append(full)
+                    except OSError:
+                        pass
+    for full in sorted(set(found))[:6]:
+        if full.lower().endswith(".mdmp"):
+            log(f"  crash file written by the tool: {full}")
+            continue
+        try:
+            with open(full, "rb") as f:
+                f.seek(max(0, os.path.getsize(full) - 6000))
+                tail = f.read().decode("utf-8", "replace").replace("\x00", "").splitlines()[-30:]
+        except OSError:
+            continue
+        log(f"  ---- end of {full} ----")
+        for line in tail:
+            if line.strip():
+                log("    " + line.rstrip()[:300])
+    if not found:
+        log("  The tools wrote no log of their own in the last few minutes.")
+    log("---- end of checks ----")
+
+
 def _run(cmd, log, cwd=None):
     log("> " + " ".join(f'"{c}"' if " " in c else c for c in cmd))
     try:
@@ -509,6 +578,10 @@ def pack(project, paths, out_dir, mod_name, log, author="", fast_cache=None, pro
             code, text = _run(base, log)
             pbos = [f for f in os.listdir(staging) if f.lower().endswith(".pbo")]
         if not pbos:
+            try:
+                _why_no_pbo(paths, temp, src, log)
+            except Exception as e:
+                log(f"(The extra checks could not run: {e})")
             raise RuntimeError(f"Addon Builder did not produce a PBO for '{part}'. The lines above show what it reported.")
         dest = os.path.join(addons, f"{cls}_{part}.pbo")
         shutil.copyfile(os.path.join(staging, pbos[0]), dest)
