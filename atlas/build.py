@@ -443,7 +443,105 @@ def _why_no_pbo(paths, temp, src, log):
                 log("    " + line.rstrip()[:1500])
     if not found:
         log("  The tools wrote no log of their own in the last few minutes.")
+    try:
+        _probe_binarize(paths, temp, src, log)
+    except Exception as e:
+        log(f"  (Binarize could not be tried directly: {e})")
     log("---- end of checks ----")
+
+
+def _probe_binarize(paths, temp, src, log):
+    """Runs Bohemia's Binarize directly, a few different ways, to find which part of the way Addon Builder starts it
+    makes it stop. Each try is given 25 seconds: one that is still working then has got past the start."""
+    import time
+    tools = paths.get("tools") or ""
+    exe = os.path.join(tools, "bin", "Binarize", "binarize.exe")
+    if not os.path.isfile(exe):
+        log(f"  Binarize was not found at {exe}")
+        return
+    wd = (paths.get("work_drive") or "P:\\").rstrip("\\/")
+    try:
+        from . import appdirs as _dirs
+        log(f"  Atlas is running {'as administrator' if _dirs.is_admin() else 'as a normal user'}.")
+    except Exception:
+        pass
+    own_list = os.path.join(src, "exclude.lst")
+    stock_list = os.path.join(tools, "bin", "PboUtils", "exclude.lst")
+    for label, f in (("the exclude list in the map folder", own_list), ("DayZ Tools' own exclude list", stock_list)):
+        log(f"  {label}: {f} " + (f"({os.path.getsize(f)} bytes)" if os.path.isfile(f) else "IS NOT THERE"))
+    try:
+        log("  in the map's world folder: " + ", ".join(sorted(os.listdir(src))[:20]))
+    except OSError:
+        pass
+    out_dir = os.path.join(temp, "_atlas_probe")
+    common = ["-targetBonesInterval=56", "-maxProcesses=4", "-always", f"-addon={wd}", f"-textures={temp}",
+              f"-binpath={os.path.join(tools, 'bin', 'Binarize')}"]
+    tries = [("the way Addon Builder starts it", ["-noLogs", "-silent", f"-exclude={own_list}"]),
+             ("with DayZ Tools' own exclude list", ["-noLogs", "-silent", f"-exclude={stock_list}"]),
+             ("with no exclude list", ["-noLogs", "-silent"]),
+             ("with its logs on", ["-silent", f"-exclude={own_list}"]),
+             ("with its messages on (a window may open; note what it says)", [f"-exclude={own_list}"])]
+    flags = 0x08000000 if sys.platform == "win32" else 0
+    for label, extra in tries:
+        shutil.rmtree(out_dir, ignore_errors=True)
+        os.makedirs(out_dir, exist_ok=True)
+        cmd = [exe] + extra[:-1 if extra and extra[-1].startswith("-exclude") else len(extra)] + common
+        if extra and extra[-1].startswith("-exclude"):
+            cmd.append(extra[-1])
+        cmd += [src, out_dir]
+        t0 = time.time()
+        try:
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, cwd=wd + os.sep,
+                                 text=True, errors="replace", creationflags=flags if "messages on" not in label else 0)
+        except OSError as e:
+            log(f"  try: {label}: could not start ({e})")
+            continue
+        try:
+            text, _ = p.communicate(timeout=25)
+            took = time.time() - t0
+            lines = [l.rstrip() for l in (text or "").splitlines() if l.strip() and "binarize.exe" not in l.lower()]
+            log(f"  try: {label}: stopped after {took:.1f} s with code {p.returncode}"
+                + (" (it finished)" if p.returncode == 0 else ""))
+            for l in lines[-12:]:
+                log("      " + l[:400])
+        except subprocess.TimeoutExpired:
+            try:
+                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=20, creationflags=flags)
+            except Exception:
+                p.kill()
+            try:
+                text, _ = p.communicate(timeout=10)
+            except Exception:
+                text = ""
+            lines = [l.rstrip() for l in (text or "").splitlines() if l.strip() and "binarize.exe" not in l.lower()]
+            log(f"  try: {label}: still working after 25 s, so it got past the start (stopped by Atlas)")
+            for l in lines[:6]:
+                log("      " + l[:400])
+    shutil.rmtree(out_dir, ignore_errors=True)
+    # logs Binarize wrote during these tries
+    now, seen = time.time(), []
+    for place in (os.path.join(tools, "bin", "Binarize"), wd + "\\", os.environ.get("TEMP") or "", temp):
+        if not place or not os.path.isdir(place):
+            continue
+        try:
+            for fn in os.listdir(place):
+                full = os.path.join(place, fn)
+                if os.path.isfile(full) and fn.lower().endswith((".log", ".rpt", ".txt")) and now - os.path.getmtime(full) < 240 \
+                        and ("bin" in fn.lower() or place != (os.environ.get("TEMP") or "")):
+                    seen.append(full)
+        except OSError:
+            pass
+    for full in seen[:5]:
+        try:
+            with open(full, "rb") as f:
+                f.seek(max(0, os.path.getsize(full) - 4000))
+                tail = f.read().decode("utf-8", "replace").replace("\x00", "").splitlines()[-25:]
+        except OSError:
+            continue
+        log(f"  ---- end of {full} ----")
+        for line in tail:
+            if line.strip():
+                log("      " + line.rstrip()[:400])
 
 
 def _run(cmd, log, cwd=None):
