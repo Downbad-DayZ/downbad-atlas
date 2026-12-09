@@ -203,6 +203,7 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
     <div><label>Land (% of the map)</label><input id="plLand" type="number" min="10" max="100" value="55"></div>
     <div><label>Ruggedness (0 to 10)</label><input id="plRug" type="number" min="0" max="10" value="4"></div>
     <div><label>Forest cover (% of land)</label><input id="plForest" type="number" min="0" max="90" value="45"></div>
+    <div><label>Lakes</label><input id="plLakes" type="number" min="0" max="12" value="0"><div class="hint">Dug in low ground away from the sea and from every place.</div></div>
   </div>
   <div class="row top"><button class="primary" onclick="plPropose(true)">Propose a layout</button><button onclick="plNewLand()">Different land</button><span id="plState" class="ver"></span></div>
 </section>
@@ -210,7 +211,8 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
   <h2><b>4</b>Move things where you want them</h2>
   <p class="sub">Yellow boxes are your builds, blue circles are places from finished maps. <b>Drag</b> one to move it; the land is reshaped under it when you let go. Click one to select it, then turn it with the buttons. Builds that stood at the water keep their height above the sea, so put those on a shore.</p>
   <div class="row"><button onclick="plTurn(-15)">Turn left 15&deg;</button><button onclick="plTurn(15)">Turn right 15&deg;</button><button onclick="plTurn(90)">Quarter turn</button><span id="plSel" class="ver">Nothing selected.</span></div>
-  <div style="margin-top:10px"><div id="plMap"><img id="plImg" draggable="false"></div></div>
+  <div class="row" style="margin-top:8px"><button id="plViewBtn" onclick="plView()">3D view</button><span class="ver" id="plViewHint">Top-down map. Switch to 3D to see the hills.</span></div>
+  <div style="margin-top:10px"><div id="plMap"><img id="plImg" draggable="false"></div><div id="pl3d" class="hide" style="width:100%;height:640px;border:1px solid var(--line);border-radius:10px;overflow:hidden;touch-action:none"></div></div>
   <div id="plNotes" class="sub"></div>
   <div class="row top"><button class="primary" onclick="plBuild()">Build this map</button><span id="plBuildState" class="ver"></span></div>
 </section>
@@ -270,7 +272,7 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
   <p>The game's own trees are temperate and northern. For palms, jungle plants, desert trees or your own models, subscribe to a mod that has them, then add it on the <b>Assets</b> tab with <b>Unpack and add</b>. Only use mods you made or have permission to use. A map that uses a mod's models needs that mod loaded with it, unless you switch on copying in Settings (see step 9).</p>
 
   <h3>3. Make a new map</h3>
-  <p><b>Places tab:</b> a second way to make a map. Add builds you made in an editor (.dze with its .arc), or have Atlas draw real places from finished maps, then press <b>Propose a layout</b>, drag each one where you want it and build. The land is reshaped under every place to the ground it was built on, and your own builds keep every object exactly where you put it. Your builds are not joined to the roads yet; places from finished maps are.</p>
+  <p><b>Places tab:</b> a second way to make a map. Add builds you made in an editor (.dze with its .arc), or have Atlas draw real places from finished maps, then press <b>Propose a layout</b>, drag each one where you want it and build. The land is reshaped under every place to the ground it was built on, and your own builds keep every object exactly where you put it. The road network reaches every place, your own builds included, and stops at their edge where their own streets begin. You can ask for lakes, look at the layout in 3D, and each place gets loot and infected zones to suit its kind. To be able to draw camps, press <b>Learn places</b> on the Assets tab once more.</p>
   <ol><li>On <b>New map</b>, describe the land in your own words and press <b>Plan it</b>, or skip that and set things by hand.</li>
   <li>Check the <b>land settings</b>. Build a 5 km map first: it takes minutes instead of half an hour, and you learn what the settings do.</li>
   <li>Choose who places the <b>roads and building ground</b>. "Atlas plans the island" gives you a road network and a flat lot for every kind of place. "I will list my own sites" gives you exactly the places you name.</li>
@@ -522,7 +524,7 @@ async function plSwap(i){
 function plSpec(){
   const builds=[]; plFilesData.forEach(f=>(f.places||[]).forEach(q=>{ if(plUse[q.id]){ const b={id:q.id,name:plNames[q.id]||q.name,kind:plKinds[q.id]||q.kind}; const at=plPos[q.id]; if(at){ b.x=at.x; b.z=at.z; b.yaw=at.yaw||0; } builds.push(b); } }));
   const locations=plPicks.map(p=>{ const l={id:p.key,type:p.kind,name:p.name,size:'M'}; if(p.map) l.place={map:p.map,x:p.x,z:p.z,turn:p.turn||0,keep:true}; const at=plLocPos[p.key]; if(at) l.pin=[at.x,at.z]; return l; });
-  return {name:$('plName').value||'My Places Map',size_m:+$('plSize').value,seed:plSeed,land_only:false,copy_real:true,locations,builds,
+  return {name:$('plName').value||'My Places Map',size_m:+$('plSize').value,seed:plSeed,land_only:false,copy_real:true,locations,builds,lakes_n:+$('plLakes').value||0,_want_heights:true,
     terrain:{style:$('plStyle').value,land_percent:+$('plLand').value||55,ruggedness:+$('plRug').value||4,forest_percent:+$('plForest').value||45,max_height_m:120+60*(+$('plRug').value||4)}};
 }
 function plNewLand(){ plSeed=1+Math.floor(Math.random()*99998); plPos={}; plLocPos={}; plPropose(true); }
@@ -532,7 +534,7 @@ async function plPropose(scroll){
   try{ const o=await api('/api/option',{spec:sp,seed:plSeed,px:1000});
     if(o.error) throw new Error(o.error);
     plLast=o; (o.builds||[]).forEach(b=>plPos[b.id]={x:b.x,z:b.z,yaw:b.yaw}); (o.locs||[]).forEach(l=>{ if(!plLocPos[l.id]) plLocPos[l.id]={x:l.x,z:l.z}; });
-    $('plImg').src=o.image; $('plMapBox').classList.remove('hide'); plMarkers();
+    $('plImg').src=o.image; $('plMapBox').classList.remove('hide'); plMarkers(); if(pl3dOn&&window.PL3) window.PL3.show(o,plSelKey);
     const missing=sp.builds.filter(b=>!(o.builds||[]).some(x=>x.id===b.id)).map(b=>b.name);
     $('plNotes').textContent=(missing.length?'No room was found for: '+missing.join(', ')+'. Try a larger map, less sea, or drag other places apart. ':'')+(o.notes||[]).filter(t=>t.indexOf('set down')<0).map(t=>t.replace('Places: ','')).join(' ');
     $('plState').textContent='Land is '+o.land+'% of the map, highest point '+o.highest+' m.';
@@ -564,6 +566,18 @@ function plTurn(deg){
   if(plSelKey[0]==='B'){ const id=plSelKey.slice(2); if(plPos[id]) plPos[id].yaw=((plPos[id].yaw||0)+deg+360)%360; }
   else { const p=plPicks.find(q=>q.key===plSelKey.slice(2)); if(!p||!p.map){ $('plSel').textContent='Airfields are turned by Atlas to suit the land.'; return; } p.turn=((p.turn||0)+deg+360)%360;
     const l=(plLast.locs||[]).find(q=>q.id===p.key); if(l&&!plLocPos[p.key]) plLocPos[p.key]={x:l.x,z:l.z}; }
+  plPropose(false);
+}
+let pl3dOn=false;
+function plView(){
+  pl3dOn=!pl3dOn; $('plMap').classList.toggle('hide',pl3dOn); $('pl3d').classList.toggle('hide',!pl3dOn);
+  $('plViewBtn').textContent=pl3dOn?'Top-down map':'3D view';
+  $('plViewHint').textContent=pl3dOn?'Drag a place to move it. Drag the land to look round, right-drag to slide, wheel to zoom.':'Top-down map. Switch to 3D to see the hills.';
+  if(pl3dOn){ if(window.PL3&&plLast) window.PL3.show(plLast,plSelKey); else $('plViewHint').textContent='The 3D view could not start in this browser.'; }
+}
+function plPicked(key,name){ plSelKey=key; $('plSel').textContent=key?'Selected: '+name:'Nothing selected.'; }
+function plMoved(key,x,z){
+  if(key[0]==='B'){ const id=key.slice(2); plPos[id]=Object.assign(plPos[id]||{yaw:0},{x:Math.round(x),z:Math.round(z)}); } else plLocPos[key.slice(2)]={x:Math.round(x),z:Math.round(z)};
   plPropose(false);
 }
 async function plBuild(){
@@ -966,6 +980,57 @@ async function ptSave(andUpdate){
   window.addEventListener('resize',ptDraw);
   window.addEventListener('beforeunload',e=>{ if(pt.dirty){ e.preventDefault(); e.returnValue=''; } });
 })();
+</script>
+
+<script type="module">
+// The 3D view of a proposed layout on the Places tab: the land as a surface with the map picture laid over it,
+// each place as a block standing on it. Drag a block to move the place; drag the land to look round.
+import * as THREE from '/ui/three.module.min.js';
+let R=null,scene,cam,mesh,tex,marks=[],S=1,hts=null,HN=0,tgt=new THREE.Vector3(),dist=1,az=0.6,el=0.9,sel=null,VS=2.2;
+const ray=new THREE.Raycaster(), box=()=>document.getElementById('pl3d');
+function hAt(x,z){ if(!hts) return 0; const u=Math.min(Math.max(x/S*(HN-1),0),HN-1.001), v=Math.min(Math.max((1-z/S)*(HN-1),0),HN-1.001), i=Math.floor(u), j=Math.floor(v), a=u-i, b=v-j;
+  return (hts[j][i]*(1-a)+hts[j][i+1]*a)*(1-b)+(hts[j+1][i]*(1-a)+hts[j+1][i+1]*a)*b; }
+function place(){ cam.position.set(tgt.x+dist*Math.cos(el)*Math.sin(az), tgt.y+dist*Math.sin(el), tgt.z+dist*Math.cos(el)*Math.cos(az)); cam.lookAt(tgt); }
+function draw(){ if(R){ const e=box(); const w=e.clientWidth,h=e.clientHeight; if(R.domElement.width!==w||R.domElement.height!==h){ R.setSize(w,h,false); cam.aspect=w/h; cam.updateProjectionMatrix(); } place(); R.render(scene,cam); } }
+function start(){
+  const e=box(); R=new THREE.WebGLRenderer({antialias:true}); R.domElement.style.width='100%'; R.domElement.style.height='100%'; e.appendChild(R.domElement);
+  scene=new THREE.Scene(); scene.background=new THREE.Color(0x0b1418); cam=new THREE.PerspectiveCamera(45,1,10,200000);
+  scene.add(new THREE.AmbientLight(0xffffff,1.15)); const sun=new THREE.DirectionalLight(0xffffff,1.3); sun.position.set(-1,1.4,0.6); scene.add(sun);
+  let mode=null,px=0,py=0,grab=null;
+  const hit=(ev,objs)=>{ const r=R.domElement.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2((ev.clientX-r.left)/r.width*2-1,-(ev.clientY-r.top)/r.height*2+1),cam); return ray.intersectObjects(objs,false)[0]; };
+  R.domElement.addEventListener('contextmenu',ev=>ev.preventDefault());
+  R.domElement.addEventListener('pointerdown',ev=>{ R.domElement.setPointerCapture(ev.pointerId); px=ev.clientX; py=ev.clientY;
+    const m=ev.button===0?hit(ev,marks):null;
+    if(m){ grab=m.object; mode='move'; sel=grab.userData.key; window.plPicked(sel,grab.userData.name); paint(); }
+    else mode=ev.button===2||ev.shiftKey?'pan':'orbit'; });
+  R.domElement.addEventListener('pointermove',ev=>{ if(!mode) return; const dx=ev.clientX-px, dy=ev.clientY-py; px=ev.clientX; py=ev.clientY;
+    if(mode==='orbit'){ az-=dx*0.006; el=Math.min(1.5,Math.max(0.12,el+dy*0.005)); }
+    else if(mode==='pan'){ const k=dist*0.0016; tgt.x-=(Math.cos(az)*dx+Math.sin(az)*dy)*k; tgt.z-=(-Math.sin(az)*dx+Math.cos(az)*dy)*k; }
+    else if(mode==='move'&&grab){ const g=hit(ev,[mesh]); if(g){ grab.position.set(g.point.x,g.point.y+grab.userData.up,g.point.z); grab.userData.moved=true; } }
+    draw(); });
+  R.domElement.addEventListener('pointerup',ev=>{ if(mode==='move'&&grab&&grab.userData.moved){ window.plMoved(grab.userData.key,grab.position.x,-grab.position.z); } mode=null; grab=null; });
+  R.domElement.addEventListener('wheel',ev=>{ ev.preventDefault(); dist=Math.min(S*3,Math.max(S*0.03,dist*(ev.deltaY>0?1.12:0.89))); draw(); },{passive:false});
+  window.addEventListener('resize',draw);
+}
+function paint(){ marks.forEach(m=>m.material.color.set(m.userData.key===sel?0xffffff:(m.userData.own?0xffd23c:0x5ad0ff))); draw(); }
+function show(o,selected){
+  if(!o||!o.heights) return; if(!R) start();
+  const fresh=S!==o.size_m||HN!==o.heights_n; S=o.size_m; hts=o.heights; HN=o.heights_n; sel=selected||null;
+  if(mesh){ scene.remove(mesh); mesh.geometry.dispose(); }
+  const g=new THREE.PlaneGeometry(S,S,HN-1,HN-1); g.rotateX(-Math.PI/2); const p=g.attributes.position;
+  for(let j=0;j<HN;j++) for(let i=0;i<HN;i++){ const k=j*HN+i; p.setXYZ(k,i/(HN-1)*S,Math.max(hts[j][i],-4)*VS,-(1-j/(HN-1))*S); }
+  g.computeVertexNormals();
+  if(tex) tex.dispose(); tex=new THREE.TextureLoader().load(o.image,()=>draw()); tex.colorSpace=THREE.SRGBColorSpace;
+  mesh=new THREE.Mesh(g,new THREE.MeshLambertMaterial({map:tex})); scene.add(mesh);
+  marks.forEach(m=>{ scene.remove(m); m.geometry.dispose(); }); marks=[];
+  const add=(key,name,own,x,z,geo,up,yaw)=>{ const m=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({transparent:true,opacity:0.55}));
+    m.position.set(x,hAt(x,z)*VS+up,-z); m.rotation.y=-yaw*Math.PI/180; m.userData={key,name,own,up}; scene.add(m); marks.push(m); };
+  (o.builds||[]).forEach(b=>{ const t=Math.max(30,S/160); add('B:'+b.id,b.name,true,b.x,b.z,new THREE.BoxGeometry(Math.max(2*b.half[0],S/70),t,Math.max(2*b.half[1],S/70)),t/2,b.yaw); });
+  (o.locs||[]).forEach(l=>{ const t=Math.max(24,S/200), r=Math.max(l.radius,S/90); add('L:'+l.id,l.name,false,l.x,l.z,new THREE.CylinderGeometry(r,r,t,28),t/2,0); });
+  if(fresh){ tgt.set(S/2,0,-S/2); dist=S*1.25; az=0.5; el=0.85; }
+  paint();
+}
+window.PL3={show};
 </script>
 </body>
 </html>

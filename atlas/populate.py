@@ -1169,6 +1169,7 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
         if pl and (pl.get("map"), pl.get("x"), pl.get("z")) in by_key and loc["type"] != "airfield":
             copies[loc["id"]] = by_key[(pl["map"], pl["x"], pl["z"])]
     copied_sites = [(l["x"], l["z"], l["radius"]) for l in locs if l["id"] in copies]
+    copied_sites += [(o["x"], o["z"], o["radius"] * 1.25) for o in (spec.get("_own_sites") or [])]      # your own builds have their own streets
     n_pre = objs.count()
     laid_all = []
     land_only = bool(spec.get("land_only"))

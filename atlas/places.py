@@ -11,6 +11,7 @@ import re
 import numpy as np
 from . import appdirs as _dirs
 from . import edits as _edits
+from .locations import TYPES as _TYPES
 
 LIB_DIR = os.path.join(_dirs.DATA_DIR, "Places")
 CELL = 4.0            # metres between the points of a place's own ground
@@ -513,3 +514,91 @@ def real_counts(real):
             out.setdefault(p["map"], {}).setdefault(p["kind"], 0)
             out[p["map"]][p["kind"]] += 1
     return out
+
+
+def exits_of(p):
+    """Where the build's own roads reach its edge, in its own frame: the outermost road piece in each direction."""
+    cx, cz = p["center"]
+    seen = {}
+    for o in p["objects"]:
+        if "\\roads\\" in o["m"] or "road" in o["t"].lower():
+            dx, dz = o["x"][9] - cx, o["x"][11] - cz
+            d = math.hypot(dx, dz)
+            if d > 0.55 * p["radius"]:
+                key = int((math.degrees(math.atan2(dx, dz)) % 360) // 45)
+                if key not in seen or d > seen[key][0]:
+                    seen[key] = (d, dx, dz)
+    return [(v[1], v[2]) for v in seen.values()]
+
+
+
+
+def as_sites(spec, n):
+    """The builds that were set down, as sites the road network and the loot zones can use: where each is, how big,
+    what kind, and where its own roads come out."""
+    size_m = float(spec["size_m"])
+    cell = size_m / n
+    out = []
+    for k, b in enumerate(spec.get("_builds") or []):
+        p = get(b["id"])
+        if p is None:
+            continue
+        a = math.radians(b["yaw"])
+        ca, sa = math.cos(a), math.sin(a)
+        ex = [[round(b["x"] + dx * ca + dz * sa, 1), round(b["z"] - dx * sa + dz * ca, 1)] for dx, dz in exits_of(p)]
+        kind = str(b.get("kind") or "village")
+        out.append(dict(id=f"own{k + 1:02d}", type=kind if kind in _TYPES else "poi", size="M", name=b["name"], hint="", notes="",
+                        x=b["x"], z=b["z"], radius=float(b["radius"]), height=float(b["level"]), own=True, exits=ex,
+                        _gx=int(min(max(round(b["x"] / cell), 0), n - 1)), _gy=int(min(max(round(n - 1 - b["z"] / cell), 0), n - 1))))
+    return out
+
+
+def carve_lakes(h, spec, log=lambda m: None):
+    """Lakes asked for on the Places tab (spec["lakes_n"]): each is dug in low, level land away from the sea and from
+    every place, down to just under sea level so it fills with water. Returns [(x, z, radius)]."""
+    try:
+        want = max(0, min(int(spec.get("lakes_n") or 0), 12))
+    except (TypeError, ValueError):
+        want = 0
+    if not want:
+        return []
+    n = h.shape[0]
+    size_m = float(spec["size_m"])
+    cell = size_m / n
+    k = max(1, int(round(30.0 / cell)))
+    hs = h[::k, ::k].astype(np.float64)
+    gy, gx = np.gradient(hs, cell * k)
+    slope = np.hypot(gx, gy)
+    ys, xs = np.mgrid[0:hs.shape[0], 0:hs.shape[1]]
+    wx, wz = xs * k * cell, (n - 1 - ys * k) * cell
+    from .noise import distance_cells
+    to_sea = distance_cells(hs <= 0.3, 60).astype(np.float64) * cell * k
+    keep_off = [(float(l["x"]), float(l["z"]), float(l.get("radius") or 150.0)) for l in (spec.get("_locs") or [])]
+    keep_off += [(b["x"], b["z"], float(b["radius"])) for b in (spec.get("_builds") or [])]
+    rng = np.random.default_rng(int(spec.get("seed", 1)) + 4242)
+    made = []
+    yy, xx = np.mgrid[0:n, 0:n]
+    for i in range(want):
+        r = float(rng.uniform(0.016, 0.034) * size_m)                # 160 to 350 m across on a 10 km map, and up
+        ok = (hs > 1.5) & (to_sea > r + 250) & (wx > r + 200) & (wx < size_m - r - 200) & (wz > r + 200) & (wz < size_m - r - 200)
+        for x, z, rr in keep_off + made:
+            ok &= np.hypot(wx - x, wz - z) > rr + r + 140
+        if not ok.any():
+            break
+        score = np.where(ok, hs + slope * 60.0 + rng.random(hs.shape) * 2.0, np.inf)     # the lowest, flattest spots
+        j = int(np.argmin(score))
+        x, z = float(wx.flat[j]), float(wz.flat[j])
+        d = np.hypot(xx * cell - x, (n - 1 - yy) * cell - z)
+        wob = 1.0 + 0.18 * np.sin(np.arctan2((n - 1 - yy) * cell - z, xx * cell - x) * 3 + rng.uniform(0, 6.3))    # not a perfect circle
+        t = np.clip(1.0 - d / (r * wob * 1.9), 0.0, 1.0)
+        w = t * t * (3 - 2 * t)
+        bed = -3.0 * np.clip(1.0 - d / (r * wob), 0.0, 1.0) ** 0.6 + np.where(d < r * wob, -0.6, 1.2)
+        h[:] = (h * (1 - w) + np.minimum(h, bed) * w).astype(h.dtype)
+        made.append((x, z, r))
+    if made:
+        log(f"Places: {len(made)} lake{'s' if len(made) != 1 else ''} dug in low ground away from the sea and from every place"
+            + (f" ({want - len(made)} more would not fit)." if len(made) < want else "."))
+    else:
+        log("Places: no low, level ground far enough from the sea and from the places was found for a lake.")
+    spec["_lakes"] = made
+    return made

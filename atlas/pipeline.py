@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
@@ -53,6 +53,8 @@ def clean_spec(spec):
         if k in spec:
             s[k] = spec[k]
     s["builds"] = [dict(b) for b in (spec.get("builds") or []) if isinstance(b, dict) and b.get("id")][:400]
+    if "lakes_n" in spec:
+        s["lakes_n"] = spec["lakes_n"]
     s["land_only"] = spec.get("land_only", True) is not False   # Atlas shapes the land; people build the places
     s["copy_real"] = (spec.get("copy_real", False) is True) and not s["land_only"]
     if s["terrain"].get("biome") not in BIOMES:
@@ -183,9 +185,12 @@ def make_world(spec, log=print):
         if not spec.get("_preview"):
             _st.remember_plan(cls_, wild["sites"], wild["roads"])
         return h, locs, []
-    rds = roads.build_roads(h, locs, spec["size_m"], log)
     spec["_locs"] = [dict(x=l["x"], z=l["z"], radius=l.get("radius") or 150.0) for l in locs]
-    _places.apply(h, spec, log)        # your own builds: set down after the roads, so no road is cut through one
+    _places.apply(h, spec, log)        # your own builds, each on the ground it was built on
+    _places.carve_lakes(h, spec, log)
+    own = _places.as_sites(spec, h.shape[0])
+    spec["_own_sites"] = own
+    rds = roads.build_roads(h, locs + own, spec["size_m"], log)      # the road network reaches your builds too
     _sculpted(h, spec, log)
     return h, locs, rds
 
@@ -194,6 +199,13 @@ def _png64(im):
     buf = io.BytesIO()
     im.save(buf, "PNG", compress_level=3)
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def _heights(h, m):
+    """The land as a small grid of whole metres (row 0 = north), for the 3D view of a proposed layout."""
+    n = h.shape[0]
+    idx = (np.arange(m) * (n - 1) / (m - 1)).round().astype(int)
+    return dict(heights=np.round(h[idx][:, idx]).astype(int).tolist(), heights_n=m)
 
 
 def option(spec, seed, px=640):
@@ -213,7 +225,8 @@ def option(spec, seed, px=640):
                 locs=[dict(id=l["id"], name=l["name"], type=l["type"], x=round(float(l["x"]), 1), z=round(float(l["z"]), 1),
                            radius=round(float(l.get("radius") or 100)), turn=float((l.get("place") or {}).get("turn") or 0.0),
                            copied=bool(l.get("place"))) for l in locs],
-                notes=[t for t in lines if t.startswith("Places:")])
+                notes=[t for t in lines if t.startswith("Places:")], lakes=[[round(v, 1) for v in l] for l in (s.get("_lakes") or [])],
+                **(_heights(h, 160) if spec.get("_want_heights") else {}))
 
 
 class Job:
@@ -604,7 +617,7 @@ def run_build(spec, settings, job):
                 from . import mission as _mission
                 net = (s.get("_wild") or {}).get("roads") or [r.get("points") for r in (rds or []) if isinstance(r, dict)]
                 result["server_mission"] = _mission.write_server_mission(
-                    out_dir, cls, s["name"], VERSION, h, s["size_m"], lots, locs, net, proj.get("buildings") or [],
+                    out_dir, cls, s["name"], VERSION, h, s["size_m"], lots, locs + (s.get("_own_sites") or []), net, proj.get("buildings") or [],
                     settings, os.path.join(app_dir, "cache"), job.log)
             except Exception as e:
                 job.log(f"WARNING: the server mission could not be written ({e}). The map itself is not affected.")

@@ -221,6 +221,8 @@ def find_places(models, objs, library, map_name, log=print):
             kind = "industrial"
         elif any("\\castles\\" in p for p in names):
             kind = "castle"
+        elif sum(1 for p in names if "\\camps\\" in p or "tent" in p.split("\\")[-1]) >= 2:
+            kind = "camp"
         else:
             continue  # a lone farm or a few sheds: not a place anyone would ask for
         nb = home if kind in ("city", "town", "village") else max(nb, 1)
