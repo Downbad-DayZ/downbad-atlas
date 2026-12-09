@@ -221,7 +221,7 @@ def place_locations(h, spec, log=print):
                 f"fits it. Make the map bigger, raise the land percentage, shrink some locations, or remove one.")
         gx, gy, relax = chosen
         angle = 0.0
-        if l["type"] == "airfield":
+        if l["type"] == "airfield" and not l.get("place"):      # a copied airfield brings its own runway and ground
             length, width = rule["strip"][SIZES[l["size"]]]
             best = None
             for a in range(0, 180, 15):

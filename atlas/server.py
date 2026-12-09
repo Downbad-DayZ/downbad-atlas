@@ -374,6 +374,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(dict(projects=pipeline.saved_projects(load_settings())))
         if path == "/api/mods":
             return self._send(dict(mods=installed_mods(load_settings())))
+        if path == "/api/places/real":
+            from . import places as _places
+            kind = parse_qs(urlparse(self.path).query).get("kind", [""])[0]
+            cards = [_places.real_card(q) for q in pipeline.real_places() if q.get("kind") == kind and "ground" in q]
+            cards.sort(key=lambda c: (c["map"], -c["buildings"]))
+            return self._send(dict(places=cards))
         if path == "/api/places":
             from . import places as _places
             files = [dict(file=f["file"], error=f["error"], left_out=f["left_out"],

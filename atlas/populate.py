@@ -1064,6 +1064,21 @@ def build_cluster(objs, cat, occ, loc, pool, rng, count, extra=None, spread=0.7)
     return placed
 
 
+_WORK_DRIVE = [None]
+
+
+def _leans_by_itself(model_path):
+    """True for a model the game lays along the land by itself (so it must be written level)."""
+    wd = _WORK_DRIVE[0]
+    if not wd:
+        return False
+    try:
+        from . import edits as _ed
+        return bool(_ed.follows_slope(model_path, wd))
+    except Exception:
+        return False
+
+
 def transplant(objs, cat, occ, loc, place, rng, log):
     """Rebuilds a place learned from a finished map, piece for piece, on the ground it was built on."""
     turn = float((loc.get("place") or {}).get("turn", 0.0))
@@ -1072,7 +1087,9 @@ def transplant(objs, cat, occ, loc, place, rng, log):
     x0, z0, tag = loc["x"], loc["z"], loc["id"]
     base = float(loc.get("height", 0.0))
     made = missing = wet = 0
-    for mi, dx, dz, yaw, scale, rel in place["objects"]:
+    for row in place["objects"]:
+        mi, dx, dz, yaw, scale, rel = row[:6]
+        pitch, roll = (float(row[6]), float(row[7])) if len(row) >= 8 else (0.0, 0.0)
         m = cat.by_path.get(place["models"][mi])
         if m is None:
             missing += 1
@@ -1082,6 +1099,21 @@ def transplant(objs, cat, occ, loc, place, rng, log):
             wet += 1
             continue
         yw = yaw + turn
+        if (abs(pitch) >= 0.5 or abs(roll) >= 0.5) and not _leans_by_itself(m["p"]):
+            # the map's makers tipped this piece by hand (a pavement slab up a hill street, a leaning pole): built
+            # in with the same tip and at the same height over its ground, or a sloping street comes out as steps
+            from . import edits as _ed
+            w, _, d = Catalog.size(m)
+            y = base + float(rel) + Catalog.centre(m)[1] * float(scale)
+            objs.mats.append(_ed.matrix([x, y, z], [yw, pitch, roll], float(scale)))
+            objs.names.append(m["p"])
+            objs.tags.append(tag)
+            if max(w, d) > 3.0:
+                occ.mark_rect(x, z, yw, w * scale, d * scale, 1.0)
+            else:
+                occ.mark_disc(x, z, 1.0)
+            made += 1
+            continue
         w, _, d = Catalog.size(m)
         cx, _, cz = Catalog.centre(m)
         ty = math.radians(yw)
@@ -1159,14 +1191,15 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
     style_names = sorted(styles)
 
     # 1. runways first, so connecting roads stop at the edge of the strip; then the roads
+    _WORK_DRIVE[0] = spec.get("_work_drive")
     for loc in locs:
-        if loc["type"] == "airfield":
+        if loc["type"] == "airfield" and not loc.get("place"):
             build_airfield(objs, cat, occ, loc, pools, rng, part="runway")
     by_key = {(p["map"], p["x"], p["z"]): p for p in (library.get("_places") or [])}
     copies = {}
     for loc in ([] if spec.get("land_only") else locs):
         pl = loc.get("place")
-        if pl and (pl.get("map"), pl.get("x"), pl.get("z")) in by_key and loc["type"] != "airfield":
+        if pl and (pl.get("map"), pl.get("x"), pl.get("z")) in by_key:
             copies[loc["id"]] = by_key[(pl["map"], pl["x"], pl["z"])]
     copied_sites = [(l["x"], l["z"], l["radius"]) for l in locs if l["id"] in copies]
     copied_sites += [(o["x"], o["z"], o["radius"] * 1.25) for o in (spec.get("_own_sites") or [])]      # your own builds have their own streets

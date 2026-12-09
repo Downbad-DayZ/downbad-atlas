@@ -108,6 +108,19 @@ def build_roads(h, locs, size_m, log=print):
     slope = box_blur(slope_deg(hc, cc), 1)
     cost = 1.0 + (slope / 7.0) ** 2
     cost = np.where(hc < 0.6, 60.0 + np.clip(-hc, 0, 40), cost)  # water: only as a last resort (bridge)
+    # A place that brings its own streets (copied from a finished map, or one of your own builds) is not somewhere
+    # a connecting road should wander through: crossing it costs a lot, except right at the ends of its own roads.
+    yy_, xx_ = np.mgrid[0:m, 0:m]
+    wx_ = xx_ * cc
+    wz_ = (m - 1 - yy_) * cc + (n - 1 - (m - 1) * step) * cell
+    dear = np.ones((m, m), np.float64)
+    for l in locs:
+        if l.get("exits") and l.get("radius"):
+            dear = np.where(np.hypot(wx_ - l["x"], wz_ - l["z"]) < 0.9 * float(l["radius"]), 7.0, dear)
+    for l in locs:
+        for ex, ez in (l.get("exits") or []):
+            dear = np.where(np.hypot(wx_ - ex, wz_ - ez) < 45.0, 1.0, dear)
+    cost = cost * dear
     roads = []
     road_cells = np.zeros((m, m), dtype=bool)
     for i, j in _edges(locs):
@@ -127,15 +140,35 @@ def build_roads(h, locs, size_m, log=print):
         path = _astar(c, s, g)
         if not path:
             continue
+        # Where this route runs along a road that is already there, nothing new is laid: only its own stretches
+        # become road, each joined to the old road at the cell where it leaves or meets it. (Laying the shared
+        # part again put two roads on top of each other.)
+        old = [bool(road_cells[y, x]) for x, y in path]
         for x, y in path:
             road_cells[y, x] = True
         main = a["type"] in ("city", "town", "airfield", "port") and b["type"] in ("city", "town", "airfield", "port")
-        pts = _smooth([(x * cc, (m - 1 - y) * cc + (n - 1 - (m - 1) * step) * cell) for x, y in path[::2] + [path[-1]]])
-        pts[0] = pa; pts[-1] = pb
-        bridges = int(sum(1 for x, y in path if hc[y, x] < 0.6))
-        roads.append(dict(a=a["id"], b=b["id"], kind="main" if main else "minor",
-                          points=[[round(float(x), 1), round(float(z), 1)] for x, z in pts],
-                          water_cells=bridges))
+        k = 0
+        while k < len(path):
+            if old[k]:
+                k += 1
+                continue
+            e = k
+            while e + 1 < len(path) and not old[e + 1]:
+                e += 1
+            lo, hi = max(k - 1, 0), min(e + 1, len(path) - 1)
+            part = path[lo:hi + 1]
+            k = e + 1
+            if len(part) < 3:
+                continue
+            pts = _smooth([(x * cc, (m - 1 - y) * cc + (n - 1 - (m - 1) * step) * cell) for x, y in part[::2] + [part[-1]]])
+            if lo == 0:
+                pts[0] = pa
+            if hi == len(path) - 1:
+                pts[-1] = pb
+            bridges = int(sum(1 for x, y in part if hc[y, x] < 0.6))
+            roads.append(dict(a=a["id"], b=b["id"], kind="main" if main else "minor",
+                              points=[[round(float(x), 1), round(float(z), 1)] for x, z in pts],
+                              water_cells=bridges))
     # country tracks: reach into the parts of the map that no road goes near, so the whole map is connected
     land = (hc > 3.0) & (slope < 16)
     want = 9 if size_m <= 5120 else 26 if size_m <= 10240 else 40

@@ -105,7 +105,16 @@ def read_world(path, log=print, progress=lambda f: None):
     mats, ids = mats[good], ids[good]
     yaw = np.degrees(np.arctan2(mats[:, 6], mats[:, 8]))
     scale = np.sqrt(mats[:, 0] ** 2 + mats[:, 1] ** 2 + mats[:, 2] ** 2)
-    objs = np.stack([ids.astype(np.float64), mats[:, 9], mats[:, 10], mats[:, 11], yaw, scale], axis=1)
+    # how each object leans: pitch (nose up) and roll, the same way the editor counts them
+    sc_ = np.maximum(scale, 1e-6)
+    fwd = mats[:, 6:9] / np.maximum(np.linalg.norm(mats[:, 6:9], axis=1), 1e-6)[:, None]
+    side = mats[:, 0:3] / sc_[:, None]
+    pitch = np.degrees(np.arcsin(np.clip(fwd[:, 1], -1, 1)))
+    yr = np.arctan2(fwd[:, 0], fwd[:, 2])
+    side0 = np.stack([np.cos(yr), np.zeros_like(yr), -np.sin(yr)], axis=1)
+    up0 = np.cross(fwd, side0)
+    roll = np.degrees(np.arctan2(-(side * up0).sum(1), (side * side0).sum(1)))
+    objs = np.stack([ids.astype(np.float64), mats[:, 9], mats[:, 10], mats[:, 11], yaw, scale, pitch, roll], axis=1)
     log(f"Read {len(objs):,} placed objects (record size {stride} bytes).")
     progress(0.7)
     return models, objs
@@ -253,7 +262,9 @@ def find_places(models, objs, library, map_name, log=print):
         used = sorted(set(names) | {models[j] for j in nmi[gn[np.hypot(NO[gn, 1] - cen[0], NO[gn, 3] - cen[1]) <= rad + 25]]} if len(gn) else set(names))
         ix = {p: i for i, p in enumerate(used)}
         rows = [[ix[models[mi[i]]], round(float(O[i, 1] - cen[0]), 2), round(float(O[i, 3] - cen[1]), 2), round(float(O[i, 4]), 1),
-                 round(float(O[i, 5]), 3), round(float(G[i] - g0), 2) if np.isfinite(G[i]) else 0.0] for i in near]
+                 round(float(O[i, 5]), 3), round(float(G[i] - g0), 2) if np.isfinite(G[i]) else 0.0]
+                + ([round(float(O[i, 6]), 1), round(float(O[i, 7]), 1)] if max(abs(float(O[i, 6])), abs(float(O[i, 7]))) >= 0.5 else [])
+                for i in near]
         nature = []
         if len(gn):
             inn = gn[np.hypot(NO[gn, 1] - cen[0], NO[gn, 3] - cen[1]) <= rad + 25]
@@ -319,7 +330,7 @@ def harvest(paths, lib_dir, library, log=print, progress=lambda f: None):
         report.append(f"  x range {objs[:, 1].min():.0f}..{objs[:, 1].max():.0f}, z range {objs[:, 3].min():.0f}..{objs[:, 3].max():.0f}")
     os.makedirs(lib_dir, exist_ok=True)
     with open(out_path, "w") as f:
-        json.dump(dict(format=2, places=places), f, separators=(",", ":"))
+        json.dump(dict(format=3, places=places), f, separators=(",", ":"))
     with open(os.path.join(lib_dir, "real_places_report.txt"), "w") as f:
         f.write("\n".join(report) + "\n")
         for p in sorted(places, key=lambda p: (p["map"], -p["buildings"])):
@@ -394,7 +405,7 @@ def import_edit(path, lib_dir, library, log=print):
     places = [p for p in places if p["map"] != name] + got
     os.makedirs(lib_dir, exist_ok=True)
     with open(out_path, "w") as f:
-        json.dump(dict(format=2, places=places), f, separators=(",", ":"))
+        json.dump(dict(format=3, places=places), f, separators=(",", ":"))
     log(f"{os.path.basename(path)}: {len(objs):,} objects read, saved as " + ", ".join(f"{g['kind']} ({len(g['objects'])} objects)" for g in got))
     if unknown:
         top = sorted(unknown.items(), key=lambda kv: -kv[1])[:8]

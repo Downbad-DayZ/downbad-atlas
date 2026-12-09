@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
@@ -201,6 +201,23 @@ def _png64(im):
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
+def _crowding(locs, builds):
+    """A plain warning when places stand on top of each other: their grounds fight and the land between comes out rough."""
+    items = [(l["name"], float(l["x"]), float(l["z"]), float(l.get("radius") or 100)) for l in locs]
+    items += [(b["name"], b["x"], b["z"], float(b["radius"])) for b in builds]
+    pairs = []
+    for i in range(len(items)):
+        for j in range(i + 1, len(items)):
+            a, b = items[i], items[j]
+            if math.hypot(a[1] - b[1], a[2] - b[2]) < 0.85 * (a[3] + b[3]):
+                pairs.append(f"{a[0]} and {b[0]}")
+    if not pairs:
+        return []
+    return [f"Places: {len(pairs)} pair{'s' if len(pairs) != 1 else ''} of places overlap ({', '.join(pairs[:5])}"
+            + (" ..." if len(pairs) > 5 else "") + "). Where they do, the land comes out rough and streets collide: "
+            "drag them apart, use fewer places or a larger map."]
+
+
 def _heights(h, m):
     """The land as a small grid of whole metres (row 0 = north), for the 3D view of a proposed layout."""
     n = h.shape[0]
@@ -225,7 +242,7 @@ def option(spec, seed, px=640):
                 locs=[dict(id=l["id"], name=l["name"], type=l["type"], x=round(float(l["x"]), 1), z=round(float(l["z"]), 1),
                            radius=round(float(l.get("radius") or 100)), turn=float((l.get("place") or {}).get("turn") or 0.0),
                            copied=bool(l.get("place"))) for l in locs],
-                notes=[t for t in lines if t.startswith("Places:")], lakes=[[round(v, 1) for v in l] for l in (s.get("_lakes") or [])],
+                notes=[t for t in lines if t.startswith("Places:")] + _crowding(locs, s.get("_builds") or []), lakes=[[round(v, 1) for v in l] for l in (s.get("_lakes") or [])],
                 **(_heights(h, 160) if spec.get("_want_heights") else {}))
 
 
@@ -522,6 +539,7 @@ def run_build(spec, settings, job):
                                            "(and DayZ Publisher if an upload is still running), then click Update again.")
         s["edits_follow_slope"] = settings.get("edits_follow_slope") is True
         s["edits_fit_land"] = settings.get("edits_fit_land") is True
+        s["_work_drive"] = paths.get("work_drive")
         h, locs, rds = make_world(s, job.log)
         _places.write_edit(export.class_name(s["name"]), s, job.log)
         key = (settings.get("api_key") or "").strip()
