@@ -92,11 +92,13 @@ def read_heights(buf):
                 tries.append(q)
             except Exception:
                 pass
-        try:                                              # older files: one byte per cell first, then the heights
-            _, q = lzo_decompress(buf, p, mx * my)
-            tries.append(q)
-        except Exception:
-            pass
+        q = p                                             # older files: one or more blocks of one byte per
+        for _ in range(3):                                # cell come first, then the heights
+            try:
+                _, q = lzo_decompress(buf, q, mx * my)
+                tries.append(q)
+            except Exception:
+                break
         tries.append(p)
         for q in tries:
             try:
