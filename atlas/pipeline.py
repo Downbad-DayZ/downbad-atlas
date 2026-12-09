@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
@@ -46,6 +46,9 @@ def clean_spec(spec):
     # The game only loads a map whose height grid and ground-texture grid are both powers of two. 5 and 10 km fit
     # that with 10 m cells; 15.36 km needs 7.5 m cells (2048 across), which is how Chernarus itself is built.
     s["grid"] = 2048 if s["size_m"] == 15360 else s["size_m"] // 10
+    if spec.get("fine_land") is True and s["size_m"] < 15360:
+        s["grid"] *= 2          # 5 m between heights instead of 10: copied places keep the shape of their ground
+    s["fine_land"] = spec.get("fine_land") is True
     s["seed"] = int(s.get("seed") or 1)
     s["name"] = (str(s.get("name") or "New Map").strip() or "New Map")[:40]
     s["regenerate_locations"] = bool(spec.get("regenerate_locations"))
@@ -139,7 +142,19 @@ def _sculpted(h, spec, log):
 def make_world(spec, log=print):
     """Heights with every location placed and levelled, plus roads."""
     assign_places(spec)
-    h = terrain.generate_heights(spec, log)
+    if spec.get("fine_land") and spec["size_m"] < 15360 and spec["grid"] % 2 == 0:
+        # the same land as always, then twice as many heights each way: the shape of the hills does not change,
+        # but a copied place's own ground (kerbs, banks, terraces) has cells small enough to hold it
+        from PIL import Image as _Im
+        coarse = dict(spec, grid=spec["grid"] // 2)
+        h0 = terrain.generate_heights(coarse, log)
+        for k_, v_ in coarse.items():
+            if k_ not in spec:
+                spec[k_] = v_
+        h = np.asarray(_Im.fromarray(h0.astype(np.float32), mode="F").resize((spec["grid"], spec["grid"]), _Im.BICUBIC), dtype=np.float32).copy()
+        log(f"Fine land: one height every {spec['size_m'] / spec['grid']:.1f} m.")
+    else:
+        h = terrain.generate_heights(spec, log)
     locs = locations.place_locations(h, spec, log)
     by_key = {(p["map"], p["x"], p["z"]): p for p in real_places()}
     for l in locs:

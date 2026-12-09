@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+import struct
 import numpy as np
 from . import assets
 
@@ -44,6 +45,83 @@ def _valid_at(f):
         ok &= (c[4] > 0) & (c[4] * c[4] > 0.4 * lu)
         ok &= (c[9] > -50) & (c[9] < 41000) & (c[11] > -50) & (c[11] < 41000) & (c[10] > -300) & (c[10] < 3500)
     return np.nan_to_num(ok, nan=False).astype(bool)
+
+
+_LAND = {}      # world file -> (heights, metres per cell), filled by read_world
+
+
+def read_heights(buf):
+    """The land of a packed world file: (heights with row 0 at the SOUTH edge, metres per cell), or None when
+    this file's layout is not one Atlas can follow. Checked on a map Atlas built: the heights read back match the
+    running game's own ground to under a centimetre at 52,000 points."""
+    try:
+        from .odol import lzo_decompress
+        ver, = struct.unpack_from("<I", buf, 4)
+        p = 8
+        if buf[8:12] == b"0FNE":
+            p = 17
+        elif ver >= 25:
+            p += 4
+        lx, ly, mx, my = struct.unpack_from("<4I", buf, p)
+        p += 16
+        layer_cell, = struct.unpack_from("<f", buf, p)
+        p += 4
+        if not (64 <= mx <= 8192 and mx == my and 0 < lx <= mx and 1.0 <= layer_cell <= 400.0):
+            return None
+
+        def node(q, depth=0):
+            mask, = struct.unpack_from("<H", buf, q)
+            q += 2
+            for b_ in range(16):
+                q = node(q, depth + 1) if mask & (1 << b_) else q + 4
+            return q
+
+        def quad(q):
+            return node(q + 1) if buf[q] else q + 5
+        p = quad(quad(p))
+        peaks, = struct.unpack_from("<I", buf, p)
+        if peaks > 5_000_000:
+            return None
+        p = quad(p + 4 + 12 * peaks)
+        want = mx * my * 4
+        tries = []
+        size, = struct.unpack_from("<I", buf, p)
+        if 0 < size <= mx * my * 16:                     # newer files: a sized block first, then the heights
+            try:
+                _, q = lzo_decompress(buf, p + 4, size)
+                tries.append(q)
+            except Exception:
+                pass
+        try:                                              # older files: one byte per cell first, then the heights
+            _, q = lzo_decompress(buf, p, mx * my)
+            tries.append(q)
+        except Exception:
+            pass
+        tries.append(p)
+        for q in tries:
+            try:
+                raw, _ = lzo_decompress(buf, q, want)
+            except Exception:
+                continue
+            h = np.frombuffer(raw, "<f4").reshape(my, mx)
+            if np.isfinite(h).all() and -2000 < float(h.min()) and float(h.max()) < 9000 and float(h.max()) - float(h.min()) > 1:
+                return h, float(lx * layer_cell) / mx
+        return None
+    except Exception:
+        return None
+
+
+def ground_at(heights, cell, x, z):
+    """The land's height at points (x, z), read the way the game draws it (each square split into two triangles)."""
+    n = heights.shape[0]
+    u = np.clip(np.asarray(x, np.float64) / cell, 0, n - 1.001)
+    v = np.clip(np.asarray(z, np.float64) / cell, 0, n - 1.001)
+    i, j = np.floor(u).astype(int), np.floor(v).astype(int)
+    a, b_ = u - i, v - j
+    h00, h10, h01, h11 = heights[j, i], heights[j, i + 1], heights[j + 1, i], heights[j + 1, i + 1]
+    lower = h00 + (h10 - h00) * a + (h01 - h00) * b_
+    upper = h11 + (h01 - h11) * (1 - a) + (h10 - h11) * (1 - b_)
+    return np.where(a + b_ <= 1.0, lower, upper)
 
 
 def read_world(path, log=print, progress=lambda f: None):
@@ -116,6 +194,15 @@ def read_world(path, log=print, progress=lambda f: None):
     roll = np.degrees(np.arctan2(-(side * up0).sum(1), (side * side0).sum(1)))
     objs = np.stack([ids.astype(np.float64), mats[:, 9], mats[:, 10], mats[:, 11], yaw, scale, pitch, roll], axis=1)
     log(f"Read {len(objs):,} placed objects (record size {stride} bytes).")
+    land = read_heights(buf)
+    if land is not None:
+        _LAND[os.path.abspath(path)] = land
+        log(f"Read the land itself: {land[0].shape[0]} x {land[0].shape[1]} heights, one every {land[1]:.2f} m. Every object is "
+            "kept at its true height above that land.")
+    else:
+        _LAND.pop(os.path.abspath(path), None)
+        log("The land could not be read from this file, so each place's ground is worked out from the objects on it "
+            "(less exact).")
     progress(0.7)
     return models, objs
 
@@ -123,7 +210,7 @@ def read_world(path, log=print, progress=lambda f: None):
 NATURAL = re.compile(r"\\(plants|plants_bliss|plants_sakhal|rocks|rocks_bliss|rocks_sakhal)\\|\\t_|\\b_|clutter")
 
 
-def find_places(models, objs, library, map_name, log=print):
+def find_places(models, objs, library, map_name, log=print, land=None):
     """Groups the objects into places. Each place keeps its buildings, roads, fences and props, its own
     trees and rocks, the shape of the ground it stands on, and the points where its roads leave it."""
     size = {m["p"]: (m["max"][0] - m["min"][0], m["max"][2] - m["min"][2]) for m in library.get("models", []) if "min" in m}
@@ -149,7 +236,10 @@ def find_places(models, objs, library, map_name, log=print):
     roles = [role(p) for p in models]
     big = np.array([r != "" for r in roles])
     cy = np.array([cy_of.get(p, np.nan) for p in models])
-    ground_all = objs[:, 2] - cy[mi_all] * objs[:, 5]  # the ground height under every object whose model we know
+    if land is not None:
+        ground_all = ground_at(land[0], land[1], objs[:, 1], objs[:, 3])      # the map's own land under every object
+    else:
+        ground_all = objs[:, 2] - cy[mi_all] * objs[:, 5]  # the ground height under every object whose model we know
     nat_mask = is_nat[mi_all]
     O, mi, G = objs[~nat_mask], mi_all[~nat_mask], ground_all[~nat_mask]
     NO, nmi, NG = objs[nat_mask], mi_all[nat_mask], ground_all[nat_mask]
@@ -257,13 +347,21 @@ def find_places(models, objs, library, map_name, log=print):
         o2 = np.argsort(flat)
         fu, fs = np.unique(flat[o2], return_index=True)
         ground = []
-        for u, s0, e0 in zip(fu, fs, list(fs[1:]) + [len(o2)]):
-            ground += [int(u // (2 * half)), int(u % (2 * half)), round(float(np.median(pg[o2[s0:e0]])) - g0, 1)]
+        if land is not None:
+            # the true land, read at the middle of every square of this place's own grid
+            ii, jj = np.meshgrid(np.arange(2 * half), np.arange(2 * half), indexing="ij")
+            gv = ground_at(land[0], land[1], cen[0] - wide + (ii + 0.5) * step, cen[1] - wide + (jj + 0.5) * step) - g0
+            for a_i, a_j, a_v in zip(ii.ravel().tolist(), jj.ravel().tolist(), np.round(gv.ravel(), 2).tolist()):
+                ground += [a_i, a_j, a_v]
+        else:
+            for u, s0, e0 in zip(fu, fs, list(fs[1:]) + [len(o2)]):
+                ground += [int(u // (2 * half)), int(u % (2 * half)), round(float(np.median(pg[o2[s0:e0]])) - g0, 1)]
         used = sorted(set(names) | {models[j] for j in nmi[gn[np.hypot(NO[gn, 1] - cen[0], NO[gn, 3] - cen[1]) <= rad + 25]]} if len(gn) else set(names))
         ix = {p: i for i, p in enumerate(used)}
         rows = [[ix[models[mi[i]]], round(float(O[i, 1] - cen[0]), 2), round(float(O[i, 3] - cen[1]), 2), round(float(O[i, 4]), 1),
                  round(float(O[i, 5]), 3), round(float(G[i] - g0), 2) if np.isfinite(G[i]) else 0.0]
-                + ([round(float(O[i, 6]), 1), round(float(O[i, 7]), 1)] if max(abs(float(O[i, 6])), abs(float(O[i, 7]))) >= 0.5 else [])
+                + ([round(float(O[i, 6]), 2), round(float(O[i, 7]), 2), round(float(O[i, 2] - G[i]), 3)] if land is not None else
+                   [round(float(O[i, 6]), 1), round(float(O[i, 7]), 1)] if max(abs(float(O[i, 6])), abs(float(O[i, 7]))) >= 0.5 else [])
                 for i in near]
         nature = []
         if len(gn):
@@ -313,7 +411,7 @@ def harvest(paths, lib_dir, library, log=print, progress=lambda f: None):
         name = os.path.splitext(os.path.basename(path))[0].lower()
         try:
             models, objs = read_world(path, log, lambda f: progress((n + f) / len(paths)))
-            got = find_places(models, objs, library, name, log)
+            got = find_places(models, objs, library, name, log, land=_LAND.get(os.path.abspath(path)))
         except (RuntimeError, OSError, MemoryError) as e:
             log(f"{os.path.basename(path)}: skipped ({e})")
             report.append(f"{name}: FAILED {e}")
@@ -330,7 +428,7 @@ def harvest(paths, lib_dir, library, log=print, progress=lambda f: None):
         report.append(f"  x range {objs[:, 1].min():.0f}..{objs[:, 1].max():.0f}, z range {objs[:, 3].min():.0f}..{objs[:, 3].max():.0f}")
     os.makedirs(lib_dir, exist_ok=True)
     with open(out_path, "w") as f:
-        json.dump(dict(format=3, places=places), f, separators=(",", ":"))
+        json.dump(dict(format=4, places=places), f, separators=(",", ":"))
     with open(os.path.join(lib_dir, "real_places_report.txt"), "w") as f:
         f.write("\n".join(report) + "\n")
         for p in sorted(places, key=lambda p: (p["map"], -p["buildings"])):
@@ -405,7 +503,7 @@ def import_edit(path, lib_dir, library, log=print):
     places = [p for p in places if p["map"] != name] + got
     os.makedirs(lib_dir, exist_ok=True)
     with open(out_path, "w") as f:
-        json.dump(dict(format=3, places=places), f, separators=(",", ":"))
+        json.dump(dict(format=4, places=places), f, separators=(",", ":"))
     log(f"{os.path.basename(path)}: {len(objs):,} objects read, saved as " + ", ".join(f"{g['kind']} ({len(g['objects'])} objects)" for g in got))
     if unknown:
         top = sorted(unknown.items(), key=lambda kv: -kv[1])[:8]

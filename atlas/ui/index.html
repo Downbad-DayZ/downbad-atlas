@@ -205,6 +205,7 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
     <div><label>Forest cover (% of land)</label><input id="plForest" type="number" min="0" max="90" value="45"></div>
     <div><label>Forest type</label><select id="plBiome"><option value="temperate">Temperate (Chernarus)</option><option value="northern">Northern</option><option value="tropical">Tropical</option><option value="dry">Dry</option><option value="mods">From my mods</option></select></div>
     <div><label>Ground textures</label><select id="plGround"><option value="">Follow the forest type</option><option value="chernarus">Chernarus set</option><option value="tropical">Tropical set</option></select></div>
+    <div><label>Land detail</label><select id="plFine"><option value="1">Fine: a height every 5 m (best for copied places)</option><option value="0">Standard: every 10 m</option></select><div class="hint">15 km maps are always 7.5 m.</div></div>
     <div><label>Lakes</label><input id="plLakes" type="number" min="0" max="12" value="0"><div class="hint">Dug in low ground away from the sea and from every place.</div></div>
   </div>
   <div class="row top"><button class="primary" onclick="plPropose(true)">Propose a layout</button><button onclick="plNewLand()">Different land</button><span id="plState" class="ver"></span></div>
@@ -539,7 +540,7 @@ async function plChoose(i){
 function plSpec(){
   const builds=[]; plFilesData.forEach(f=>(f.places||[]).forEach(q=>{ if(plUse[q.id]){ const b={id:q.id,name:plNames[q.id]||q.name,kind:plKinds[q.id]||q.kind}; const at=plPos[q.id]; if(at){ b.x=at.x; b.z=at.z; b.yaw=at.yaw||0; } builds.push(b); } }));
   const locations=plPicks.map(p=>{ const l={id:p.key,type:p.kind,name:p.name,size:'M'}; if(p.map) l.place={map:p.map,x:p.x,z:p.z,turn:p.turn||0,keep:true}; const at=plLocPos[p.key]; if(at) l.pin=[at.x,at.z]; return l; });
-  return {name:$('plName').value||'My Places Map',size_m:+$('plSize').value,seed:plSeed,land_only:false,copy_real:true,locations,builds,lakes_n:+$('plLakes').value||0,_want_heights:true,
+  return {name:$('plName').value||'My Places Map',size_m:+$('plSize').value,seed:plSeed,land_only:false,copy_real:true,locations,builds,lakes_n:+$('plLakes').value||0,fine_land:$('plFine').value==='1',_want_heights:true,
     terrain:Object.assign({biome:$('plBiome').value},$('plGround').value?{ground:$('plGround').value}:{},{style:$('plStyle').value,land_percent:+$('plLand').value||55,ruggedness:+$('plRug').value||4,forest_percent:+$('plForest').value||45,max_height_m:120+60*(+$('plRug').value||4)})};
 }
 function plNewLand(){ plSeed=1+Math.floor(Math.random()*99998); plPos={}; plLocPos={}; plPropose(true); }

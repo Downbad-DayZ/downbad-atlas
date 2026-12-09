@@ -108,6 +108,18 @@ class Objects:
         return ((h[j0, i0] * (1 - fu) + h[j0, i0 + 1] * fu) * (1 - fv)
                 + (h[j0 + 1, i0] * (1 - fu) + h[j0 + 1, i0 + 1] * fu) * fv)
 
+    def ground_true(self, x, z):
+        """The land's height the way the game draws it: each square is two triangles, split from its south-east
+        corner to its north-west one."""
+        x = np.asarray(x, dtype=np.float64); z = np.asarray(z, dtype=np.float64)
+        u = np.clip(x / self.cell, 0, self.n - 1.001)
+        v = np.clip((self.n - 1) - z / self.cell, 0, self.n - 1.001)
+        i0 = np.floor(u).astype(int); j0 = np.floor(v).astype(int)
+        a = u - i0; b = 1.0 - (v - j0)                      # east and north fractions inside the square
+        h = self.h
+        sw, se, nw, ne = h[j0 + 1, i0], h[j0 + 1, i0 + 1], h[j0, i0], h[j0, i0 + 1]
+        return np.where(a + b <= 1.0, sw + (se - sw) * a + (nw - sw) * b, ne + (nw - ne) * (1 - a) + (se - ne) * (1 - b))
+
     def ground_top(self, x, z):
         """The highest the ground can be at a point. The game draws each square of land as two triangles, and
         which way it splits a square is not known here, so this takes the higher of the smooth surface and both
@@ -1099,6 +1111,25 @@ def transplant(objs, cat, occ, loc, place, rng, log):
             wet += 1
             continue
         yw = yaw + turn
+        if len(row) >= 9:
+            # learned with the map's own land: the piece goes back at the very height over the ground it had there,
+            # with the tip its makers gave it. (One the game lays along the land by itself is written level.)
+            from . import edits as _ed
+            w, _, d = Catalog.size(m)
+            if float(objs.ground(x, z)) < 0.3 and float(row[8]) < 0.5 and not place.get("coastal"):
+                wet += 1
+                continue
+            own = _leans_by_itself(m["p"])
+            y = float(objs.ground_true(x, z)) + float(row[8])
+            objs.mats.append(_ed.matrix([x, y, z], [yw, 0.0 if own else pitch, 0.0 if own else roll], float(scale)))
+            objs.names.append(m["p"])
+            objs.tags.append(tag)
+            if max(w, d) > 3.0:
+                occ.mark_rect(x, z, yw, w * scale, d * scale, 1.0)
+            else:
+                occ.mark_disc(x, z, 1.0)
+            made += 1
+            continue
         if (abs(pitch) >= 0.5 or abs(roll) >= 0.5) and not _leans_by_itself(m["p"]):
             # the map's makers tipped this piece by hand (a pavement slab up a hill street, a leaning pole): built
             # in with the same tip and at the same height over its ground, or a sloping street comes out as steps

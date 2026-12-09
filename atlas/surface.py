@@ -243,7 +243,7 @@ def _paint_copied(sat, cls, locs, size_m, px):
         any_ = True
         t = math.radians(float(pl.get("turn", 0.0)))
         c, s_ = math.cos(t), math.sin(t)
-        for mi, dx, dz, yaw, scale, _r in place["objects"]:
+        for mi, dx, dz, yaw, scale in (r_[:5] for r_ in place["objects"]):
             path = place["models"][mi]
             m = lib.get(path)
             if m is None or "min" not in m or "\\roads\\" in path:
