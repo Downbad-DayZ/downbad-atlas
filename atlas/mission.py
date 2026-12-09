@@ -207,6 +207,124 @@ def area_flags(path, land, sites):
     return int((usage > 0).sum())
 
 
+# ------------------------------------------------------------------ the project for Bohemia's economy editor
+_CE_COLOR = {"valueFlg_Tier1": 2041768959, "valueFlg_Tier2": 3844369007, "valueFlg_Tier3": 2387816959,
+             "valueFlg_Tier4": 4293240065, "valueFlg_Unique": 1727266560, "Coast": 4280051624, "Farm": 3244378930,
+             "Firefighter": 2336410443, "Hunting": 2338992993, "Industrial": 2999919256, "Medic": 2605949096,
+             "Military": 1220870144, "Office": 3429221818, "Police": 2018331981, "Prison": 4278190080,
+             "School": 2015448659, "Town": 2026950694, "Village": 2612958014, "Lunapark": 2612940979,
+             "ContaminatedArea": 1960902469, "Historical": 2035613696, "SeasonalEvent": 2030000000}
+
+
+def _tga_mask(path, mask):
+    """A black and white layer picture the way the economy editor saves them: 8-bit grey, packed in runs, top row
+    first, white where the layer is painted."""
+    m = np.ascontiguousarray(mask, dtype=bool)
+    hgt, wid = m.shape
+    flat = m.ravel()
+    change = np.ones(flat.size, bool)
+    change[1:] = flat[1:] != flat[:-1]
+    change[::wid] = True                                   # a run never carries over to the next row
+    starts = np.flatnonzero(change)
+    lens = np.diff(np.append(starts, flat.size))
+    vals = np.where(flat[starts], 255, 0).astype(np.uint8)
+    full, rest = lens // 128, lens % 128
+    per = full + (rest > 0)
+    v = np.repeat(vals, per)
+    head = np.full(v.size, 0xFF, np.uint8)
+    last = np.cumsum(per) - 1
+    has = rest > 0
+    head[last[has]] = (0x80 | (rest[has] - 1)).astype(np.uint8)
+    body = np.empty(v.size * 2, np.uint8)
+    body[0::2], body[1::2] = head, v
+    with open(path, "wb") as f:
+        f.write(struct.pack("<BBBHHBHHHHBB", 0, 0, 11, 0, 0, 0, 0, 0, wid, hgt, 8, 0x20))
+        f.write(body.tobytes())
+
+
+def write_ce_project(out_dir, cls, mission_dir, size_m, picture=None, sea=None, log=lambda m: None):
+    """A project for the Central Economy tool in DayZ Tools, made from the server mission just written, in the
+    same layout as Bohemia's own ChernarusPlus project: <map>.xml, map.png, map\\<map>.map, a layers folder with
+    one picture per loot tier and per kind of place, and territoryTypes with the infected and animal zones.
+    Open <map>.xml in the tool; what it exports goes back into the mission folder."""
+    import xml.etree.ElementTree as ET
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = None          # the satellite picture is far larger than Pillow's default limit
+    d = os.path.join(out_dir, "CETool", cls)
+    for sub in ("layers", "map", "territoryTypes"):
+        os.makedirs(os.path.join(d, sub), exist_ok=True)
+    src = os.path.join(mission_dir, "areaflags.map")
+    with open(src, "rb") as f:
+        gw, gh, ww, wh, bits, _ = struct.unpack("<6I", f.read(24))
+        usage = np.frombuffer(f.read(gw * gh * 4), "<u4").reshape(gh, gw)[::-1]    # the file starts at the south edge
+        tier = np.frombuffer(f.read(gw * gh), np.uint8).reshape(gh, gw)[::-1]
+    shutil.copyfile(src, os.path.join(d, "map", cls + ".map"))
+    layers = []                                            # (name, usage flag, tier flag, colour, shown)
+    if sea is not None:
+        idx = (np.arange(gw) * sea.shape[0] // gw).clip(0, sea.shape[0] - 1)
+        _tga_mask(os.path.join(d, "layers", "water-sea.tga"), np.asarray(sea, bool)[idx][:, idx])
+        layers.append(("water-sea", 0, 0, 2131585006, 0))
+    for i, nm in enumerate(("Tier1", "Tier2", "Tier3", "Tier4", "Unique")):
+        name = "valueFlg_" + nm
+        _tga_mask(os.path.join(d, "layers", name + ".tga"), (tier & (1 << i)) > 0)
+        layers.append((name, 0, 1 << i, _CE_COLOR[name], 1 if i < 4 else 0))
+    for i, u in enumerate(USAGE):
+        name = "usgFlg_Paint-" + ("Contamination" if u == "ContaminatedArea" else u)
+        _tga_mask(os.path.join(d, "layers", name + ".tga"), (usage & np.uint32(1 << i)) > 0)
+        layers.append((name, 1 << i, 0, _CE_COLOR.get(u, 2030000000), 0))
+    # the background picture
+    bg = os.path.join(d, "map.png")
+    done = False
+    if picture and os.path.isfile(picture):
+        try:
+            Image.open(picture).convert("RGB").resize((2048, 2048), Image.LANCZOS).save(bg)
+            done = True
+        except Exception:
+            done = False
+    if not done:
+        land = (tier > 0) if sea is None else ~np.asarray(sea, bool)[idx][:, idx]
+        rgb = np.where(land[..., None], np.array([96, 120, 80], np.uint8), np.array([52, 78, 104], np.uint8)).astype(np.uint8)
+        Image.fromarray(rgb, "RGB").resize((2048, 2048), Image.BILINEAR).save(bg)
+    # territories: the mission's own files, and the same zones inside the project file
+    q = lambda t: str(t).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
+    terr, zones_total = "", 0
+    env = os.path.join(mission_dir, "env")
+    for fn in sorted(os.listdir(env)) if os.path.isdir(env) else []:
+        if not fn.lower().endswith("_territories.xml"):
+            continue
+        shutil.copyfile(os.path.join(env, fn), os.path.join(d, "territoryTypes", fn))
+        try:
+            root = ET.parse(os.path.join(env, fn)).getroot()
+        except ET.ParseError:
+            continue
+        terr += f'        <territory-type name="{q(fn[:-4])}">\n'
+        for k, t in enumerate(root.iter("territory")):
+            terr += f'            <territory name="{k + 1:02d}" visible="0" color="{q(t.get("color") or 4294945280)}">\n'
+            for z in t.iter("zone"):
+                a = z.attrib
+                terr += ('                <zone name="{}" smin="{}" smax="{}" dmin="{}" dmax="{}" x="{}" z="{}" r="{}" d="2"/>\n'
+                         .format(*(q(a.get(key, "0")) for key in ("name", "smin", "smax", "dmin", "dmax", "x", "z", "r"))))
+                zones_total += 1
+            terr += "            </territory>\n"
+        terr += "        </territory-type>\n"
+    xml = ('<?xml version="1.0" encoding="UTF-8"?>\n<!--DayZ CE tool project file-->\n<zg-config>\n    <!--GUI props-->\n'
+           '    <selected row="0"/>\n    <global>\n        <background file="map.png" rgba="16777215"/>\n'
+           f'        <layer size="{gw}"/>\n        <world size="{ww}"/>\n    </global>\n    <areas>\n        <usages>\n'
+           + "".join(f'            <usage name="{u}"/>\n' for u in USAGE)
+           + "        </usages>\n        <values>\n"
+           + "".join(f'            <value name="{v}"/>\n' for v in ("Tier1", "Tier2", "Tier3", "Tier4", "Unique"))
+           + '        </values>\n    </areas>\n    <brush color="4294967040" outline="0" outline_color="2" outline_width="1" size="250"/>\n'
+           '    <!--Layers-->\n    <layers>\n'
+           + "".join(f'        <layer usage_flags="{uf}" value_flags="{vf}" color="{c}" visible="{vis}" name="{nm}"/>\n'
+                     for nm, uf, vf, c, vis in layers)
+           + "    </layers>\n\n    <!--Territories-->\n    <territory-type-list>\n" + terr + "    </territory-type-list>\n</zg-config>\n")
+    with open(os.path.join(d, cls + ".xml"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(xml)
+    log(f"Economy editor project written to {d}: {len(layers)} layers and {zones_total} infected and animal zones. "
+        f"Open {cls}.xml in the CE tool of DayZ Tools.")
+    return d
+
+
 def player_spawns(path, land, sites, rng):
     military = [(x, z) for k, x, z, r, _ in sites if k in ("military", "military_base", "military_fob", "airfield", "outpost")]
     shore = land.land & (land.h > 1.2) & (land.h < 14.0) & (land.slope < 11.0) & (land.to_sea < 260.0) & (land.to_sea > 12.0)
@@ -538,6 +656,11 @@ def write_server_mission(out_dir, cls, name, version, h, size_m, lots, locs, roa
         f"{n_zed} infected zones, {sum(herds.values())} animal territories, {n_build} loot buildings.")
     if kept:
         log("Server mission: your loot tables and init.c were left as they are (not overwritten).")
+    try:
+        sat = os.path.join((settings or {}).get("work_drive") or "P:\\", "DownBadAtlas", cls, "source", "satellite.png")
+        write_ce_project(out_dir, cls, d, size_m, sat, ~land.land, log)
+    except Exception as e:                # an extra for people who tune loot by hand: never stop a build over it
+        log(f"Note: the economy editor project could not be written ({e}).")
     if n_build == 0:
         log("Server mission: no loot buildings yet. Buildings added with an editor must be exported from the game "
             "before loot spawns in them; the README in the mission folder says how.")
