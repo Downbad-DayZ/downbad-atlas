@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.10.2"
+VERSION = "1.10.3"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
@@ -56,6 +56,8 @@ def clean_spec(spec):
         if k in spec:
             s[k] = spec[k]
     s["builds"] = [dict(b) for b in (spec.get("builds") or []) if isinstance(b, dict) and b.get("id")][:400]
+    if isinstance(spec.get("leave_out"), list):
+        s["leave_out"] = [k for k in spec["leave_out"] if k in ("rail", "lights", "power", "rocks", "trees")]
     if "lakes_n" in spec:
         s["lakes_n"] = spec["lakes_n"]
     s["land_only"] = spec.get("land_only", True) is not False   # Atlas shapes the land; people build the places

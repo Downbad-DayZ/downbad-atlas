@@ -201,6 +201,12 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
   <div class="grid5" id="plCounts"></div>
   <div class="row top"><button onclick="plDraw()">Draw places</button><span id="plDrawState" class="ver"></span></div>
   <div class="plcards" id="plLib"></div>
+  <div class="row" style="margin-top:10px"><span class="ver">Leave behind from copied places:</span>
+    <label><input type="checkbox" class="plLeave" value="rail" checked> Train tracks</label>
+    <label><input type="checkbox" class="plLeave" value="lights" checked> Street lights</label>
+    <label><input type="checkbox" class="plLeave" value="power" checked> Power lines and poles</label>
+    <label><input type="checkbox" class="plLeave" value="rocks" checked> Rocks</label>
+    <label><input type="checkbox" class="plLeave" value="trees" checked> Trees and bushes</label></div>
 </section>
 <section>
   <h2><b>4</b>The land</h2>
@@ -540,7 +546,7 @@ async function plChoose(i){
 function plSpec(){
   const builds=[]; plFilesData.forEach(f=>(f.places||[]).forEach(q=>{ if(plUse[q.id]){ const b={id:q.id,name:plNames[q.id]||q.name,kind:plKinds[q.id]||q.kind}; const at=plPos[q.id]; if(at){ b.x=at.x; b.z=at.z; b.yaw=at.yaw||0; } builds.push(b); } }));
   const locations=plPicks.map(p=>{ const l={id:p.key,type:p.kind,name:p.name,size:'M'}; if(p.map) l.place={map:p.map,x:p.x,z:p.z,turn:p.turn||0,keep:true}; const at=plLocPos[p.key]; if(at) l.pin=[at.x,at.z]; return l; });
-  return {name:$('plName').value||'My Places Map',size_m:+$('plSize').value,seed:plSeed,land_only:false,copy_real:true,locations,builds,lakes_n:+$('plLakes').value||0,fine_land:$('plFine').value==='1',_want_heights:true,
+  return {name:$('plName').value||'My Places Map',size_m:+$('plSize').value,seed:plSeed,land_only:false,copy_real:true,locations,builds,lakes_n:+$('plLakes').value||0,fine_land:$('plFine').value==='1',leave_out:[...document.querySelectorAll('.plLeave:checked')].map(e=>e.value),_want_heights:true,
     terrain:Object.assign({biome:$('plBiome').value},$('plGround').value?{ground:$('plGround').value}:{},{style:$('plStyle').value,land_percent:+$('plLand').value||55,ruggedness:+$('plRug').value||4,forest_percent:+$('plForest').value||45,max_height_m:120+60*(+$('plRug').value||4)})};
 }
 function plNewLand(){ plSeed=1+Math.floor(Math.random()*99998); plPos={}; plLocPos={}; plPropose(true); }

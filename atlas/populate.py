@@ -1077,6 +1077,15 @@ def build_cluster(objs, cat, occ, loc, pool, rng, count, extra=None, spread=0.7)
 
 
 _WORK_DRIVE = [None]
+_LEAVE_OUT = [("rail", "lights", "rocks", "trees")]
+_SKIP = {"rail": re.compile(r"\\rail\\tracks\\|\\rail\\misc\\rail_(?!platform)|lamp_rail", re.I),
+         "lights": re.compile(r"\\lamp_|trafficlights", re.I),
+         "power": re.compile(r"\\power\\power_(pole|wire|hv_|vhv_)", re.I)}
+
+
+def _left_out(path):
+    """True when this piece of a copied place is one the user asked to leave behind (train tracks, street lights...)."""
+    return any(k in _SKIP and _SKIP[k].search(path) for k in _LEAVE_OUT[0])
 
 
 def _leans_by_itself(model_path):
@@ -1098,9 +1107,12 @@ def transplant(objs, cat, occ, loc, place, rng, log):
     c, s_ = math.cos(t), math.sin(t)
     x0, z0, tag = loc["x"], loc["z"], loc["id"]
     base = float(loc.get("height", 0.0))
-    made = missing = wet = 0
+    made = missing = wet = skipped = 0
     for row in place["objects"]:
         mi, dx, dz, yaw, scale, rel = row[:6]
+        if _left_out(place["models"][mi]):
+            skipped += 1
+            continue
         pitch, roll = (float(row[6]), float(row[7])) if len(row) >= 8 else (0.0, 0.0)
         m = cat.by_path.get(place["models"][mi])
         if m is None:
@@ -1165,6 +1177,9 @@ def transplant(objs, cat, occ, loc, place, rng, log):
         made += 1
     trees = 0
     for mi, dx, dz, yaw, scale in place.get("nature", []):
+        rocky = "\\rocks" in place["models"][mi].lower()
+        if ("rocks" if rocky else "trees") in _LEAVE_OUT[0]:
+            continue
         m = cat.by_path.get(place["models"][mi])
         if m is None:
             continue
@@ -1178,6 +1193,8 @@ def transplant(objs, cat, occ, loc, place, rng, log):
         occ.mark_disc(x, z, 1.5)
         trees += 1
     note = f"copied from {place['map']} with its own ground ({place['buildings']} buildings, {made} objects, {trees} of its trees and rocks"
+    if skipped:
+        note += f", {skipped} left behind as you asked"
     if missing:
         note += f", {missing} left out because their models are not in the asset library"
     if wet:
@@ -1223,6 +1240,8 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
 
     # 1. runways first, so connecting roads stop at the edge of the strip; then the roads
     _WORK_DRIVE[0] = spec.get("_work_drive")
+    lo = spec.get("leave_out")
+    _LEAVE_OUT[0] = tuple(lo) if isinstance(lo, (list, tuple)) else ()
     for loc in locs:
         if loc["type"] == "airfield" and not loc.get("place"):
             build_airfield(objs, cat, occ, loc, pools, rng, part="runway")
