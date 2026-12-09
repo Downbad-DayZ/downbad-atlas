@@ -1089,15 +1089,39 @@ def _left_out(path):
 
 
 def _leans_by_itself(model_path):
-    """True for a model the game lays along the land by itself (so it must be written level)."""
-    wd = _WORK_DRIVE[0]
-    if not wd:
-        return False
+    """True for a model made to lie along the land (pavement, kerbs, ground litter)."""
     try:
         from . import edits as _ed
-        return bool(_ed.follows_slope(model_path, wd))
+        return bool(_ed.follows_slope(model_path, _WORK_DRIVE[0] or "?:\\"))
     except Exception:
         return False
+
+
+_DEBUG_HANG = None
+_ROAD_PART = re.compile(r"\\roads\\parts\\", re.I)
+_NO_COPY = re.compile(r"terrain_occluder|spawnpoint|forestpatch|activsurface|\\proxy\\", re.I)   # helpers that mean nothing off their own map
+_HANGS = re.compile(r"power_wire|wires?_|\\power\\power_(hv|vhv)", re.I)                      # held up by what they hang from
+
+
+def _draped(objs, m, x, z, yaw_deg, scale, above):
+    """The 12 numbers for a flat piece laid along the land at (x, z): tipped to the ground under its whole length.
+    A paper-thin piece (a stretch of road) is then raised just enough that no corner of it is under the land; a
+    piece with some thickness (a kerb, a pavement slab) keeps the height over the ground it had on its own map."""
+    from . import edits as _ed
+    sx, sy, sz = Catalog.size(m)
+    reach = float(np.clip(max(sx, sz) * scale / 2.0, 2.0, 9.0))
+    mat = np.array(_ed.on_slope([x, 0.0, z], yaw_deg, scale, lambda a, b: float(objs.ground_true(a, b)), lift=0.0, reach=reach))
+    side, up, fwd, pos = mat[0:3], mat[3:6], mat[6:9], mat[9:12].copy()
+    if sy * scale > 0.12:
+        pos[1] += float(np.clip(above, -0.3, 1.5))
+    else:
+        us = np.linspace(-sx / 2, sx / 2, 4)          # a placed piece is held by the middle of its box
+        vs = np.linspace(-sz / 2, sz / 2, max(3, int(sz * scale / 3.0) + 1))
+        uu, vv = np.meshgrid(us, vs)
+        pts = pos[None, None, :] + uu[..., None] * side + vv[..., None] * fwd
+        poke = float((objs.ground_top(pts[..., 0], pts[..., 2]) - pts[..., 1]).max())
+        pos[1] += max(poke, 0.0) + 0.04 + float(np.clip(above, 0.0, 0.12))
+    return tuple(float(v) for v in np.concatenate([side, up, fwd, pos]))
 
 
 def transplant(objs, cat, occ, loc, place, rng, log):
@@ -1107,7 +1131,8 @@ def transplant(objs, cat, occ, loc, place, rng, log):
     c, s_ = math.cos(t), math.sin(t)
     x0, z0, tag = loc["x"], loc["z"], loc["id"]
     base = float(loc.get("height", 0.0))
-    made = missing = wet = skipped = 0
+    made = missing = wet = skipped = hanging = 0
+    pending = []
     for row in place["objects"]:
         mi, dx, dz, yaw, scale, rel = row[:6]
         if _left_out(place["models"][mi]):
@@ -1124,23 +1149,33 @@ def transplant(objs, cat, occ, loc, place, rng, log):
             continue
         yw = yaw + turn
         if len(row) >= 9:
-            # learned with the map's own land: the piece goes back at the very height over the ground it had there,
-            # with the tip its makers gave it. (One the game lays along the land by itself is written level.)
+            # Learned with the map's own land. A piece goes back at the height over the ground it had there, with
+            # the tip its makers gave it. Flat pieces that lie on the land (road pieces, pavement) are laid along
+            # the new land instead: the map file has to hold their tilt, the game does not do it for built-in pieces.
             from . import edits as _ed
+            path = m["p"]
+            if _NO_COPY.search(path):
+                continue
             w, _, d = Catalog.size(m)
-            if float(objs.ground(x, z)) < 0.3 and float(row[8]) < 0.5 and not place.get("coastal"):
+            above = float(row[8])
+            sc = float(scale)
+            if float(objs.ground(x, z)) < 0.3 and above < 0.5 and not place.get("coastal"):
                 wet += 1
                 continue
-            own = _leans_by_itself(m["p"])
-            y = float(objs.ground_true(x, z)) + float(row[8])
-            objs.mats.append(_ed.matrix([x, y, z], [yw, 0.0 if own else pitch, 0.0 if own else roll], float(scale)))
-            objs.names.append(m["p"])
-            objs.tags.append(tag)
-            if max(w, d) > 3.0:
-                occ.mark_rect(x, z, yw, w * scale, d * scale, 1.0)
+            road = bool(_ROAD_PART.search(path))
+            hug = road or _leans_by_itself(path)
+            if hug and (road or abs(above) < 1.5):
+                pending.append((0.0, 0, None, (m, x, z, yw, sc, 0.0 if road else above, w, d)))
+                continue
+            floor = loc.get("_sea_floor")
+            if floor is not None and float(rel) < floor:
+                gy = base + float(rel)             # it stood over water that is dry land here: keep it at its old height
             else:
-                occ.mark_disc(x, z, 1.0)
-            made += 1
+                gy = float(objs.ground_true(x, z))
+            tall = (float(m["max"][1]) - float(m["min"][1])) * sc
+            bottom, top = above - tall / 2.0, above + tall / 2.0      # a placed piece is held by the middle of its box
+            pending.append((bottom, 1, (x, z, 0.5 * math.hypot(w, d) * sc, bottom + float(rel), top + float(rel), bool(_HANGS.search(path))),
+                            (m, x, gy + above, z, yw, pitch, roll, sc, w, d)))
             continue
         if (abs(pitch) >= 0.5 or abs(roll) >= 0.5) and not _leans_by_itself(m["p"]):
             # the map's makers tipped this piece by hand (a pavement slab up a hill street, a leaning pole): built
@@ -1175,6 +1210,46 @@ def transplant(objs, cat, occ, loc, place, rng, log):
         else:
             occ.mark_disc(x, z, 1.0)
         made += 1
+    # Pieces that stood high off the ground stay only if something that was also copied holds them up. (The
+    # platform, bridge or building they stood on may be a model from that map's own mod, which is not copied.)
+    from . import edits as _ed
+    held = {}
+    for bottom, solid, sup, put in sorted(pending, key=lambda q: q[0]):
+        if not solid:
+            m, x, z, yw, sc, lift, w, d = put
+            objs.mats.append(_draped(objs, m, x, z, yw, sc, lift))
+        else:
+            sx_, sz_, rad, b_abs, t_abs, hangs = sup
+            m_ = put[0]
+            big = max(put[8], put[9]) * put[7] > 10.0          # a building: only left out when it is plainly in the air
+            if bottom > (7.0 if big else 3.0) and not hangs:
+                ok = False
+                ci, cj = int(sx_ // 8), int(sz_ // 8)
+                for gi in range(ci - 4, ci + 5):
+                    for gj in range(cj - 4, cj + 5):
+                        for ox, oz, orad, ob, ot in held.get((gi, gj), ()):
+                            if ot >= b_abs - 1.5 and ob < b_abs and math.hypot(ox - sx_, oz - sz_) <= orad + min(rad, 6.0):
+                                ok = True
+                                break
+                        if ok:
+                            break
+                    if ok:
+                        break
+                if not ok:
+                    hanging += 1
+                    if _DEBUG_HANG is not None:
+                        _DEBUG_HANG.append((place["map"], put[0]["p"], round(bottom, 1)))
+                    continue
+            held.setdefault((int(sx_ // 8), int(sz_ // 8)), []).append((sx_, sz_, min(rad, 30.0), b_abs, t_abs))
+            m, x, y, z, yw, pitch, roll, sc, w, d = put
+            objs.mats.append(_ed.matrix([x, y, z], [yw, pitch, roll], sc))
+        objs.names.append(m["p"])
+        objs.tags.append(tag)
+        if max(w, d) > 3.0:
+            occ.mark_rect(x, z, yw, w * sc, d * sc, 1.0)
+        else:
+            occ.mark_disc(x, z, 1.0)
+        made += 1
     trees = 0
     for mi, dx, dz, yaw, scale in place.get("nature", []):
         rocky = "\\rocks" in place["models"][mi].lower()
@@ -1195,6 +1270,8 @@ def transplant(objs, cat, occ, loc, place, rng, log):
     note = f"copied from {place['map']} with its own ground ({place['buildings']} buildings, {made} objects, {trees} of its trees and rocks"
     if skipped:
         note += f", {skipped} left behind as you asked"
+    if hanging:
+        note += f", {hanging} left out because what they stood on was not copied"
     if missing:
         note += f", {missing} left out because their models are not in the asset library"
     if wet:
@@ -1256,8 +1333,8 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
     n_pre = objs.count()
     laid_all = []
     land_only = bool(spec.get("land_only"))
-    for r in ([] if land_only else sorted(roads, key=lambda r: {"main": 0, "track": 2}.get(r["kind"], 1))):
-        kind = {"main": "asf2", "track": "mud"}.get(r["kind"], "grav")
+    for r in ([] if land_only else sorted(roads, key=lambda r: (-1 if r.get("tier") == "highway" else {"main": 0, "track": 2}.get(r["kind"], 1)))):
+        kind = r.get("road") if r.get("road") and _pieces(cat, r["road"]) else {"main": "asf2", "track": "mud"}.get(r["kind"], "grav")
         for pts in (_clip_road(r["points"], copied_sites) if copied_sites else [[p for p in r["points"]]]):
             laid = lay_road(objs, cat, occ, pts, kind, tag="road", cap_end=r["kind"] == "track")
             if len(laid) >= 2:

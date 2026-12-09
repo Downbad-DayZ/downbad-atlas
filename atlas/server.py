@@ -377,8 +377,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/places/real":
             from . import places as _places
             kind = parse_qs(urlparse(self.path).query).get("kind", [""])[0]
-            cards = [_places.real_card(q) for q in pipeline.real_places() if q.get("kind") == kind and "ground" in q]
-            cards.sort(key=lambda c: (c["map"], -c["buildings"]))
+            have = pipeline.copyable()
+            cards = [_places.real_card(q, have) for q in pipeline.real_places() if q.get("kind") == kind and "ground" in q]
+            cards.sort(key=lambda c: (c["awkward"], c["map"], -c["buildings"]))
             return self._send(dict(places=cards))
         if path == "/api/places":
             from . import places as _places
@@ -481,7 +482,7 @@ class Handler(BaseHTTPRequestHandler):
                 from . import places as _places
                 counts = data.get("counts") if isinstance(data.get("counts"), dict) else {}
                 skip = [(str(k.get("map")), k.get("x"), k.get("z")) for k in (data.get("skip") or []) if isinstance(k, dict)]
-                picks, short = _places.draw(pipeline.real_places(), counts, int(data.get("seed") or 1), skip)
+                picks, short = _places.draw(pipeline.real_places(), counts, int(data.get("seed") or 1), skip, pipeline.copyable())
                 return self._send(dict(picks=picks, short=short))
             if path == "/api/build":
                 if JOB.running:

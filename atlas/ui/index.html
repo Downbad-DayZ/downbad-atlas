@@ -516,7 +516,7 @@ async function plUpload(){
 }
 async function plRemove(f){ if(!confirm('Remove '+f+' from the Places folder?')) return; try{ await api('/api/places/remove',{file:f}); }catch(e){} plLoad(); }
 function plShowPicks(){
-  $('plLib').innerHTML=plPicks.map((p,i)=>'<div class="plcard"><b>'+esc(p.name)+'</b><div class="d">'+esc(p.kind)+(p.map?' from '+esc(p.map)+', '+p.buildings+' buildings, '+p.objects+' objects, about '+(2*p.radius)+' m across'+(p.coastal?', on the coast':''):' (Atlas builds it)')+'</div>'+
+  $('plLib').innerHTML=plPicks.map((p,i)=>'<div class="plcard"><b>'+esc(p.name)+'</b><div class="d">'+esc(p.kind)+(p.map?' from '+esc(p.map)+', '+p.buildings+' buildings, '+p.objects+' objects, about '+(2*p.radius)+' m across'+(p.coastal?', on the coast':'')+(p.rise!=null?'. Its ground rises '+p.rise+' m; '+p.fit+'% of it can be copied'+(p.awkward?' <b style="color:#e0a040">(awkward: steep ground or mostly that map\'s own models; Swap it for a better one)</b>':''):''):' (Atlas builds it)')+'</div>'+
     '<input type="text" value="'+esc(p.name)+'" onchange="plPicks['+i+'].name=this.value"> '+(p.map?'<button onclick="plSwap('+i+')">Swap</button> <button onclick="plChoose('+i+')">Choose</button> ':'')+'<button onclick="plPicks.splice('+i+',1);plShowPicks()">Remove</button></div>').join('');
 }
 async function plDraw(){
@@ -539,7 +539,7 @@ async function plChoose(i){
   const opts=(r.places||[]).filter(p=>!used.has(p.map+'|'+p.x+'|'+p.z));
   const card=$('plLib').children[i]; let sel=card.querySelector('select.plpick'); if(sel){ sel.remove(); return; }
   sel=document.createElement('select'); sel.className='plpick'; sel.style.cssText='display:block;margin-top:8px;width:100%';
-  sel.innerHTML='<option value="">Pick one of '+opts.length+'...</option>'+opts.map((p,k)=>'<option value="'+k+'">'+esc(p.map)+' at '+p.x+', '+p.z+': '+p.buildings+' buildings, '+(2*p.radius)+' m across'+(p.coastal?', coast':'')+'</option>').join('');
+  sel.innerHTML='<option value="">Pick one of '+opts.length+'...</option>'+opts.map((p,k)=>'<option value="'+k+'">'+esc(p.map)+' at '+p.x+', '+p.z+': '+p.buildings+' buildings, '+(2*p.radius)+' m across'+(p.coastal?', coast':'')+(p.rise!=null?', rises '+p.rise+' m, '+p.fit+'% copyable'+(p.awkward?' (awkward)':''):'')+'</option>').join('');
   sel.onchange=()=>{ const p=opts[+sel.value]; if(!p) return; plPicks[i]=Object.assign(p,{key:old.key,name:old.name,turn:old.turn}); plShowPicks(); };
   card.appendChild(sel);
 }

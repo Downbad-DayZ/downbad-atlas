@@ -480,9 +480,45 @@ def write_edit(cls, spec, log=lambda m: None):
     return n
 
 
-def draw(real, counts, seed=1, skip=()):
+_Q = {}
+
+
+def quality(p, have=None):
+    """How well a learned place will set down somewhere else: (rise and fall of its ground in metres, share of
+    its pieces that can be copied). A town spread over a 90 m hillside turns gentle land into cliffs, and one built
+    mostly from its map's own mod models comes across as a few leftovers."""
+    key = (p.get("map"), p.get("x"), p.get("z"), len(p.get("objects") or ()), id(have))
+    q = _Q.get(key)
+    if q is None:
+        rel = np.array([o[5] for o in p.get("objects") or [(0, 0, 0, 0, 0, 0.0)]], np.float32)
+        rise = float(np.percentile(rel, 98) - np.percentile(rel, 2)) if len(rel) else 0.0
+        g = p.get("ground")
+        if g and p.get("ground_half"):
+            # a wall of ground taller than 30 m between two neighbouring readings is not a hillside: the place sat at
+            # the edge of its map, or over a pit or a bunker dug far below it. Such ground cannot be set down anywhere.
+            nG = 2 * int(p["ground_half"])
+            G = np.full((nG, nG), np.nan, np.float32)
+            a_ = np.asarray(g, np.float32).reshape(-1, 3)
+            G[a_[:, 1].astype(int), a_[:, 0].astype(int)] = a_[:, 2]
+            with np.errstate(invalid="ignore"):
+                jump = max(float(np.nanmax(np.abs(np.diff(G, axis=0)), initial=0.0)), float(np.nanmax(np.abs(np.diff(G, axis=1)), initial=0.0)))
+            if jump > 30.0:
+                rise = max(rise, 999.0)
+        fit = 1.0
+        if have is not None and p.get("objects"):
+            ok = np.array([m in have for m in p["models"]])
+            fit = float(ok[np.array([o[0] for o in p["objects"]], int)].mean())
+        q = _Q[key] = (rise, fit)
+    return q
+
+
+GOOD_RISE, GOOD_FIT = 25.0, 0.8
+
+
+def draw(real, counts, seed=1, skip=(), have=None):
     """Picks places at random from the ones learned from finished maps: counts is {kind: how many}. Returns the
-    picks (never one in `skip`, never the same one twice) and what could not be found."""
+    picks (never one in `skip`, never the same one twice) and what could not be found. Places that set down well
+    (gentle ground, nearly every piece copyable) are drawn first; the awkward ones only when nothing else is left."""
     rng = np.random.default_rng(int(seed))
     used = {tuple(k) for k in skip}
     picks, short = [], {}
@@ -493,18 +529,24 @@ def draw(real, counts, seed=1, skip=()):
             continue
         pool = [p for p in real if p.get("kind") == kind and "ground" in p and (p["map"], p["x"], p["z"]) not in used]
         rng.shuffle(pool)
+        def grade(p):
+            rise, fit = quality(p, have)
+            return 0 if rise <= GOOD_RISE and fit >= GOOD_FIT else 1 if rise <= 2 * GOOD_RISE and fit >= 0.6 else 2
+        pool.sort(key=grade)                      # stable: still random within each grade
         for p in pool[:n]:
             used.add((p["map"], p["x"], p["z"]))
-            picks.append(real_card(p))
+            picks.append(real_card(p, have))
         if len(pool) < n:
             short[kind] = n - len(pool)
     return picks, short
 
 
-def real_card(p):
+def real_card(p, have=None):
+    rise, fit = quality(p, have)
     return dict(map=p["map"], x=p["x"], z=p["z"], kind=p["kind"], buildings=int(p.get("buildings") or 0),
                 objects=len(p.get("objects") or []), radius=int(p.get("radius") or 0), coastal=bool(p.get("coastal")),
-                roads=int(p.get("roads") or 0))
+                roads=int(p.get("roads") or 0), rise=int(round(rise)), fit=int(round(100 * fit)),
+                awkward=bool(rise > 2 * GOOD_RISE or fit < 0.6))
 
 
 def real_counts(real):
@@ -582,7 +624,7 @@ def carve_lakes(h, spec, log=lambda m: None):
         r = float(rng.uniform(0.016, 0.034) * size_m)                # 160 to 350 m across on a 10 km map, and up
         ok = (hs > 1.5) & (to_sea > r + 250) & (wx > r + 200) & (wx < size_m - r - 200) & (wz > r + 200) & (wz < size_m - r - 200)
         for x, z, rr in keep_off + made:
-            ok &= np.hypot(wx - x, wz - z) > rr + r + 140
+            ok &= np.hypot(wx - x, wz - z) > rr * 1.1 + r * 2.3 + 60      # the whole bowl stays clear, not just the water
         if not ok.any():
             break
         score = np.where(ok, hs + slope * 60.0 + rng.random(hs.shape) * 2.0, np.inf)     # the lowest, flattest spots

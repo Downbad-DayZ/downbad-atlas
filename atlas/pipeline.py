@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.10.4"
+VERSION = "1.11.0"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
@@ -94,6 +94,23 @@ def real_places():
 WANT = {"village": (5, 21), "town": (22, 59), "city": (60, 600)}
 
 
+_HAVE = {"mtime": None, "set": None}
+
+
+def copyable():
+    """The model paths in the asset library (what a copied place can actually be rebuilt from), or None."""
+    path = os.path.join(_dirs.DATA_DIR, "library", "asset_library.json")
+    try:
+        mt = os.path.getmtime(path)
+    except OSError:
+        return None
+    if _HAVE["mtime"] != mt:
+        lib = assets.load(_dirs.DATA_DIR) or {}
+        _HAVE["set"] = frozenset(m["p"] for m in lib.get("models", []) if "min" in m)
+        _HAVE["mtime"] = mt
+    return _HAVE["set"]
+
+
 def assign_places(spec):
     """Gives each requested location a real place of the same kind and about the same size to copy."""
     places = real_places()
@@ -116,6 +133,9 @@ def assign_places(spec):
         if t == "airfield":
             continue
         pool = [i for i, p in enumerate(places) if p["kind"] == t and i not in used and p["roads"] >= 4]
+        have_ = copyable()
+        nice = [i for i in pool if _places.quality(places[i], have_)[0] <= _places.GOOD_RISE and _places.quality(places[i], have_)[1] >= _places.GOOD_FIT]
+        pool = nice or pool
         if t in WANT:
             lo, hi = WANT[t]
             third = (hi - lo) / 3.0 if t != "city" else 30
@@ -169,6 +189,7 @@ def make_world(spec, log=print):
         import math as _m
         t = _m.radians(float(pl.get("turn", 0.0)))
         l["exits"] = [[round(l["x"] + ex * _m.cos(t) + ez * _m.sin(t), 1), round(l["z"] - ex * _m.sin(t) + ez * _m.cos(t), 1)] for ex, ez in place.get("exits", [])]
+    terrain.blend_places(h, spec["size_m"] / h.shape[0], locs)
     terrain.settle_sites(h, spec["size_m"] / h.shape[0], locs, terrain.max_slope_deg(spec.get("terrain", {})), log)
     terrain.apply_cuts(h, spec["size_m"], spec.get("cuts") or [], log)
     terrain.apply_paint(h, spec, log)   # areas painted flat and highways drawn by hand in Architect

@@ -174,44 +174,80 @@ def stamp_place(h, size_m, loc, place):
         return (A[j0, i0] * (1 - u) * (1 - v) + A[j0, i0 + 1] * u * (1 - v) + A[j0 + 1, i0] * (1 - u) * v + A[j0 + 1, i0 + 1] * u * v)
     rel = samp(F)
     w = samp(W) * inside
-    win = h[y0:y1, x0:x1].copy()
+    win = h[y0:y1, x0:x1]
     core = w > 0.85
     if not core.any():
         return float(win.mean())
-    if place.get("coastal"):
-        base = float(place["g0"])              # keep its true height above the sea so piers and beaches still meet the water
+    g0 = float(place.get("g0") or 0.0)
+    # A place stays tied to the sea only when it really stood at the water and is being set down at the water.
+    # (A harbour town dropped in the hills used to dig a hole down to sea level under itself.)
+    had_sea = bool(place.get("coastal")) and g0 < 15.0 and float(rel[core].min()) + g0 < 1.5
+    at_sea = bool((win[core] < 3.0).mean() > 0.03)
+    if had_sea and at_sea:
+        base = g0
     else:
+        if g0 + float(rel[core].min()) < 0.6 and g0 < 60.0:
+            rel = np.maximum(rel, 0.6 - g0)     # its old sea bed becomes level ground at its old shoreline
+            loc["_sea_floor"] = 0.6 - g0
         base = float(np.median(win[core] - rel[core]))
         base = max(base, 4.0 - float(rel[core].min()))
-    # The place's own ground is used exactly where things are built. Around it the existing land is not
-    # replaced: it is raised or lowered by a correction that starts as the full difference at the edge of
-    # the place and eases to nothing with distance, so the two meet with no step and the hills keep their shape.
-    delta = (base + rel) - win
-    D = np.where(core, delta, 0.0).astype(np.float32)
-    known = core.copy()
-    for _ in range(400):
-        if known.all():
-            break
-        p = np.pad(D, 1, mode="edge")
-        kp = np.pad(known, 1, mode="edge").astype(np.float32)
-        cnt = kp[:-2, 1:-1] + kp[2:, 1:-1] + kp[1:-1, :-2] + kp[1:-1, 2:]
-        tot = p[:-2, 1:-1] * kp[:-2, 1:-1] + p[2:, 1:-1] * kp[2:, 1:-1] + p[1:-1, :-2] * kp[1:-1, :-2] + p[1:-1, 2:] * kp[1:-1, 2:]
-        fill = (~known) & (cnt > 0)
-        D[fill] = tot[fill] / cnt[fill]
-        known |= fill
-    for _ in range(6):                          # soften the correction outside the place; inside it stays exact
-        D = np.where(core, D, blur(D, 2, 1))
-    from .noise import distance_cells
-    dist = distance_cells(core, max_d=60).astype(np.float32)
-    edge = np.abs(delta[core & (distance_cells(~core, max_d=3) <= 2)])
-    worst = float(np.percentile(edge, 90)) if edge.size else 0.0
-    reach = float(np.clip(worst / math.tan(math.radians(5.0)) / cell, 14.0, 55.0))  # a 5 degree ramp at most
-    fall = 1.0 - smoothstep(0.0, reach, dist)
-    h[y0:y1, x0:x1] = win + D * fall
     loc["height"] = round(base, 2)
     loc["_foot"] = (y0, y1, x0, x1, w.astype(np.float32))
     loc["_core"] = (y0, y1, x0, x1, core, (base + rel).astype(np.float32))
     return base
+
+
+def blend_places(h, cell, locs):
+    """Sets every copied place's own ground into the land in one pass. Under each place the ground is exactly its
+    own. Around the places the land is not replaced: it is lifted or lowered by a correction that is the full
+    difference at a place's edge and eases to nothing with distance. Because all places are done together, two
+    that stand close no longer overwrite each other's edges, and the correction between them is one smooth
+    surface with no creases or steps."""
+    from .noise import distance_cells
+    n = h.shape[0]
+    T = np.zeros((n, n), np.float32)
+    best = np.zeros((n, n), np.float32)
+    tot = np.zeros((n, n), np.float32)
+    owner = np.full((n, n), -1, np.int32)
+    todo = [l for l in locs if l.get("_core") is not None]
+    if not todo:
+        return
+    for k, l in enumerate(todo):
+        y0, y1, x0, x1, core, target = l["_core"]
+        w = l["_foot"][4]
+        # Where two places overlap, the ground is a mix of the two, each counting for more the nearer it is to its
+        # own buildings and for nothing at its own edge: so there is no step where one place's ground ends.
+        wt = np.where(core, 0.02 + smoothstep(0.85, 1.0, w), 0.0).astype(np.float32)
+        tot[y0:y1, x0:x1] += wt
+        T[y0:y1, x0:x1] += wt * target
+        sub_b, sub_o = best[y0:y1, x0:x1], owner[y0:y1, x0:x1]
+        take = core & (w > sub_b)
+        sub_b[take] = w[take]
+        sub_o[take] = k
+    np.divide(T, tot, out=T, where=tot > 0)
+    for k, l in enumerate(todo):                 # every place's exact ground is now this shared surface
+        y0, y1, x0, x1, core, target = l["_core"]
+        l["_core"] = (y0, y1, x0, x1, core, T[y0:y1, x0:x1].copy())
+    mask = owner >= 0
+    before = h.copy()
+    delta = np.where(mask, T - h, 0.0).astype(np.float32)
+    m = mask.astype(np.float32)
+    ext = delta.copy()
+    known = mask.copy()
+    for r in (2, 4, 8, 16, 32):                  # carry the correction outwards, a wider average each time
+        num, den = blur(delta * m, r, 2), blur(m, r, 2)
+        new = (~known) & (den > 0.01)
+        ext[new] = num[new] / den[new]
+        known |= new
+    ext[~known] = 0.0
+    for _ in range(3):
+        ext = np.where(mask, ext, blur(ext, 3, 1))
+    dist = distance_cells(mask, max_d=72).astype(np.float32)
+    reach = np.clip(np.abs(ext) / math.tan(math.radians(6.0)) / cell, 12.0, 64.0)   # a 6 degree ramp at most
+    fall = 1.0 - smoothstep(0.0, 1.0, dist / reach)
+    out = h + ext * fall
+    out = np.where((before > 1.0) & (out < 0.8), 0.8, out)      # never digs new sea into dry land beside a place
+    h[...] = np.where(mask, T, out)
 
 
 def settle_sites(h, cell, locs, max_deg, log=lambda s: None):
