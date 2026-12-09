@@ -188,14 +188,22 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
   <div class="plcards" id="plMine"></div>
 </section>
 <section>
-  <h2><b>2</b>Places from finished maps</h2>
-  <p class="sub">Say how many of each kind you want and Atlas draws them at random from the places it learned from the maps on this PC, with the ground each stands on. Swap any you do not like. <b>Only use places from maps made by Bohemia, or by someone who gave you permission.</b> To add places from another map, use <b>Learn places from maps</b> on the Assets tab. Use <b>Choose</b> on a card to pick an exact place.</p>
+  <h2><b>2</b>Learn places from maps</h2>
+  <p class="sub">Atlas can copy whole locations from finished maps: every building, street, fence and prop of a real town, base or port, rebuilt where your description asks for one. Press the button to learn them from the game's own maps on your work drive, or paste the path of a map mod folder, a packed world file (.wrp), an editor file (.dze or Object Spawner .json), or a folder of editor files. Only use work you have the right to reuse.</p>
+  <div class="row"><button id="harvBtn" onclick="harvestMaps()">Learn places from maps</button><input id="harvPath" placeholder="optional: a map mod folder, .pbo, .wrp, .dze or .json path" style="max-width:420px">
+    <label style="display:none"><input type="checkbox" id="copyReal" checked onchange="stale()"> Use them when building</label><span id="harvState" class="ver"></span></div>
+  <div class="chips" id="placeCounts"></div>
+  <pre id="harvLog" class="hide" style="margin-top:12px;max-height:200px"></pre>
+</section>
+<section>
+  <h2><b>3</b>Places from finished maps</h2>
+  <p class="sub">Say how many of each kind you want and Atlas draws them at random from the places it learned from the maps on this PC, with the ground each stands on. Swap any you do not like. <b>Only use places from maps made by Bohemia, or by someone who gave you permission.</b> Learn them first in the step above; do it again after an Atlas update that changes how places are learned. Use <b>Choose</b> on a card to pick an exact place.</p>
   <div class="grid5" id="plCounts"></div>
   <div class="row top"><button onclick="plDraw()">Draw places</button><span id="plDrawState" class="ver"></span></div>
   <div class="plcards" id="plLib"></div>
 </section>
 <section>
-  <h2><b>3</b>The land</h2>
+  <h2><b>4</b>The land</h2>
   <div class="grid5">
     <div><label>Map name</label><input id="plName" value="My Places Map"></div>
     <div><label>Size</label><select id="plSize"><option value="5120">5 x 5 km</option><option value="10240" selected>10 x 10 km</option><option value="15360">15 x 15 km</option></select></div>
@@ -211,7 +219,7 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
   <div class="row top"><button class="primary" onclick="plPropose(true)">Propose a layout</button><button onclick="plNewLand()">Different land</button><span id="plState" class="ver"></span></div>
 </section>
 <section id="plMapBox" class="hide">
-  <h2><b>4</b>Move things where you want them</h2>
+  <h2><b>5</b>Move things where you want them</h2>
   <p class="sub">Yellow boxes are your builds, blue circles are places from finished maps. <b>Drag</b> one to move it; the land is reshaped under it when you let go. Click one to select it, then turn it with the buttons. Builds that stood at the water keep their height above the sea, so put those on a shore.</p>
   <div class="row"><button onclick="plTurn(-15)">Turn left 15&deg;</button><button onclick="plTurn(15)">Turn right 15&deg;</button><button onclick="plTurn(90)">Quarter turn</button><span id="plSel" class="ver">Nothing selected.</span></div>
   <div class="row" style="margin-top:8px"><button id="plViewBtn" onclick="plView()">3D view</button><span class="ver" id="plViewHint">Top-down map. Switch to 3D to see the hills.</span></div>
@@ -238,14 +246,6 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
     <button id="unpackBtn" onclick="unpackMod()">Unpack and add</button>
     <button class="ghost" onclick="loadMods()">Refresh list</button></div>
   <pre id="unpackLog" class="hide" style="margin-top:12px;max-height:200px"></pre>
-</section>
-<section class="hide">
-  <h2>Real places library</h2>
-  <p class="sub">Atlas can copy whole locations from finished maps: every building, street, fence and prop of a real town, base or port, rebuilt where your description asks for one. Press the button to learn them from the game's own maps on your work drive, or paste the path of a map mod folder, a packed world file (.wrp), an editor file (.dze or Object Spawner .json), or a folder of editor files. Only use work you have the right to reuse.</p>
-  <div class="row"><button id="harvBtn" onclick="harvestMaps()">Learn places from maps</button><input id="harvPath" placeholder="optional: a map mod folder, .pbo, .wrp, .dze or .json path" style="max-width:420px">
-    <label style="margin:0;color:var(--text)"><input type="checkbox" id="copyReal" checked onchange="stale()"> Use them when building</label><span id="harvState" class="ver"></span></div>
-  <div class="chips" id="placeCounts"></div>
-  <pre id="harvLog" class="hide" style="margin-top:12px;max-height:200px"></pre>
 </section>
 <section id="modUse" class="hide">
   <h2>Mods Atlas may use</h2>
@@ -278,7 +278,7 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
   <p>The game's own trees are temperate and northern. For palms, jungle plants, desert trees or your own models, subscribe to a mod that has them, then add it on the <b>Assets</b> tab with <b>Unpack and add</b>. Only use mods you made or have permission to use. A map that uses a mod's models needs that mod loaded with it, unless you switch on copying in Settings (see step 9).</p>
 
   <h3>3. Make a new map</h3>
-  <p><b>Places tab:</b> a second way to make a map. Add builds you made in an editor (.dze with its .arc), or have Atlas draw real places from finished maps, then press <b>Propose a layout</b>, drag each one where you want it and build. The land is reshaped under every place to the ground it was built on, and your own builds keep every object exactly where you put it. The road network reaches every place, your own builds included, and stops at their edge where their own streets begin. You can ask for lakes, look at the layout in 3D, and each place gets loot and infected zones to suit its kind. To be able to draw camps, press <b>Learn places</b> on the Assets tab once more.</p>
+  <p><b>Places tab:</b> a second way to make a map. Add builds you made in an editor (.dze with its .arc), or have Atlas draw real places from finished maps, then press <b>Propose a layout</b>, drag each one where you want it and build. The land is reshaped under every place to the ground it was built on, and your own builds keep every object exactly where you put it. The road network reaches every place, your own builds included, and stops at their edge where their own streets begin. You can ask for lakes, look at the layout in 3D, and each place gets loot and infected zones to suit its kind. To be able to draw camps, press <b>Learn places from maps</b> on the Places tab once more.</p>
   <ol><li>On <b>New map</b>, describe the land in your own words and press <b>Plan it</b>, or skip that and set things by hand.</li>
   <li>Check the <b>land settings</b>. Build a 5 km map first: it takes minutes instead of half an hour, and you learn what the settings do.</li>
   <li>Choose who places the <b>roads and building ground</b>. "Atlas plans the island" gives you a road network and a flat lot for every kind of place. "I will list my own sites" gives you exactly the places you name.</li>
@@ -851,7 +851,7 @@ async function harvestMaps(){
   const t=setInterval(async()=>{ let j; try{ j=await (await fetch('/api/job?since='+seen)).json(); }catch(e){ return; }
     if(j.lines.length){ box.textContent+=j.lines.join('\n')+'\n'; box.scrollTop=box.scrollHeight; seen=j.count; }
     $('harvState').textContent=j.running?('Reading... '+Math.round(j.progress*100)+'%'):'';
-    if(!j.running){ clearInterval(t); $('harvBtn').disabled=false; const s=await api('/api/status'); showPlaces(s.places); if(j.error) $('harvState').innerHTML='<span class="badc">'+esc(j.error)+'</span>'; }
+    if(!j.running){ clearInterval(t); $('harvBtn').disabled=false; const s=await api('/api/status'); showPlaces(s.places); delete $('plCounts').dataset.done; plLoad(); if(j.error) $('harvState').innerHTML='<span class="badc">'+esc(j.error)+'</span>'; }
   },900);
 }
 async function unpackMod(){
