@@ -94,7 +94,7 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
 <body>
 <header>
   <h1>DownBad <span>Atlas</span></h1><span class="ver" id="ver"></span>
-  <nav class="tabs"><button id="tHome" class="on" onclick="tab('Home')">My maps</button><button id="tBuild" onclick="tab('Build')">New map</button><button id="tLib" onclick="tab('Lib')">Assets</button><button id="tGuide" onclick="tab('Guide')">Guide</button><button id="tPaint" class="hide" onclick="tab('Paint')">Paint</button></nav><span class="sp"></span>
+  <nav class="tabs"><button id="tHome" class="on" onclick="tab('Home')">My maps</button><button id="tBuild" onclick="tab('Build')">New map</button><button id="tPlaces" onclick="tab('Places');plLoad()">Places</button><button id="tLib" onclick="tab('Lib')">Assets</button><button id="tGuide" onclick="tab('Guide')">Guide</button><button id="tPaint" class="hide" onclick="tab('Paint')">Paint</button></nav><span class="sp"></span>
   <span id="setupBadge" class="ver"></span>
   <a id="updBadge" class="ver hide" target="_blank" rel="noopener" style="color:var(--ok);text-decoration:underline"></a>
   <button class="ghost" onclick="openSettings()">Settings</button>
@@ -168,6 +168,53 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
   </div>
 </section>
 </div>
+<div id="tabPlaces" class="hide">
+<style>
+#plMap{position:relative;display:inline-block;max-width:100%;user-select:none;touch-action:none;border:1px solid var(--line);border-radius:10px;overflow:hidden;line-height:0}
+#plMap img{max-width:100%;display:block}
+.plm{position:absolute;box-sizing:border-box;border:2px solid #ffd23c;background:rgba(255,210,60,.14);cursor:grab;line-height:1.1;transform-origin:50% 50%}
+.plm.lib{border-color:#5ad0ff;background:rgba(90,208,255,.12);border-radius:50%}
+.plm.sel{border-color:#fff;background:rgba(255,255,255,.22);z-index:3}
+.plm span{position:absolute;left:50%;top:100%;transform:translateX(-50%);white-space:nowrap;font-size:12px;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000;pointer-events:none;padding-top:2px}
+.plcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;margin-top:10px}
+.plcard{border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:14px}
+.plcard b{font-size:15px}.plcard .d{color:var(--dim);font-size:13px;margin:3px 0 6px}
+.plcard input[type=text],.plcard select{width:auto;display:inline-block;padding:4px 6px;font-size:13px}
+</style>
+<section>
+  <h2><b>1</b>Your own builds</h2>
+  <p class="sub">Add builds you made in an editor: the <b>.dze</b> file, and the <b>.arc</b> file Architect saves beside it (same name). The .arc is what lets Atlas rebuild the ground each build stood on; without it the ground is taken as flat. One file can hold many builds: Atlas takes them apart wherever there is a gap of about 60 m. Tick the ones this map should have.</p>
+  <div class="row"><input type="file" id="plFiles" multiple accept=".dze,.arc" style="max-width:340px"><button onclick="plUpload()">Add these files</button><span id="plUpState" class="ver"></span></div>
+  <div class="plcards" id="plMine"></div>
+</section>
+<section>
+  <h2><b>2</b>Places from finished maps</h2>
+  <p class="sub">Say how many of each kind you want and Atlas draws them at random from the places it learned from the maps on this PC, with the ground each stands on. Swap any you do not like. <b>Only use places from maps made by Bohemia, or by someone who gave you permission.</b> Airfields are built by Atlas itself, not copied.</p>
+  <div class="grid5" id="plCounts"></div>
+  <div class="row top"><button onclick="plDraw()">Draw places</button><span id="plDrawState" class="ver"></span></div>
+  <div class="plcards" id="plLib"></div>
+</section>
+<section>
+  <h2><b>3</b>The land</h2>
+  <div class="grid5">
+    <div><label>Map name</label><input id="plName" value="My Places Map"></div>
+    <div><label>Size</label><select id="plSize"><option value="5120">5 x 5 km</option><option value="10240" selected>10 x 10 km</option><option value="15360">15 x 15 km</option></select></div>
+    <div><label>Shape</label><select id="plStyle"><option value="island">Island</option><option value="coastal">Coastline</option><option value="inland">Inland, no sea</option></select></div>
+    <div><label>Land (% of the map)</label><input id="plLand" type="number" min="10" max="100" value="55"></div>
+    <div><label>Ruggedness (0 to 10)</label><input id="plRug" type="number" min="0" max="10" value="4"></div>
+    <div><label>Forest cover (% of land)</label><input id="plForest" type="number" min="0" max="90" value="45"></div>
+  </div>
+  <div class="row top"><button class="primary" onclick="plPropose(true)">Propose a layout</button><button onclick="plNewLand()">Different land</button><span id="plState" class="ver"></span></div>
+</section>
+<section id="plMapBox" class="hide">
+  <h2><b>4</b>Move things where you want them</h2>
+  <p class="sub">Yellow boxes are your builds, blue circles are places from finished maps. <b>Drag</b> one to move it; the land is reshaped under it when you let go. Click one to select it, then turn it with the buttons. Builds that stood at the water keep their height above the sea, so put those on a shore.</p>
+  <div class="row"><button onclick="plTurn(-15)">Turn left 15&deg;</button><button onclick="plTurn(15)">Turn right 15&deg;</button><button onclick="plTurn(90)">Quarter turn</button><span id="plSel" class="ver">Nothing selected.</span></div>
+  <div style="margin-top:10px"><div id="plMap"><img id="plImg" draggable="false"></div></div>
+  <div id="plNotes" class="sub"></div>
+  <div class="row top"><button class="primary" onclick="plBuild()">Build this map</button><span id="plBuildState" class="ver"></span></div>
+</section>
+</div>
 <div id="tabLib" class="hide">
 <section>
   <h2>Asset library</h2>
@@ -223,6 +270,7 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
   <p>The game's own trees are temperate and northern. For palms, jungle plants, desert trees or your own models, subscribe to a mod that has them, then add it on the <b>Assets</b> tab with <b>Unpack and add</b>. Only use mods you made or have permission to use. A map that uses a mod's models needs that mod loaded with it, unless you switch on copying in Settings (see step 9).</p>
 
   <h3>3. Make a new map</h3>
+  <p><b>Places tab:</b> a second way to make a map. Add builds you made in an editor (.dze with its .arc), or have Atlas draw real places from finished maps, then press <b>Propose a layout</b>, drag each one where you want it and build. The land is reshaped under every place to the ground it was built on, and your own builds keep every object exactly where you put it. Your builds are not joined to the roads yet; places from finished maps are.</p>
   <ol><li>On <b>New map</b>, describe the land in your own words and press <b>Plan it</b>, or skip that and set things by hand.</li>
   <li>Check the <b>land settings</b>. Build a 5 km map first: it takes minutes instead of half an hour, and you learn what the settings do.</li>
   <li>Choose who places the <b>roads and building ground</b>. "Atlas plans the island" gives you a road network and a flat lot for every kind of place. "I will list my own sites" gives you exactly the places you name.</li>
@@ -419,6 +467,113 @@ async function api(path,body){
   const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
   const j=await r.json(); if(!r.ok||j.error&&!j.seed) throw new Error(j.error||('Request failed: '+r.status)); return j;
 }
+
+// ---------------------------------------------------------------- Places tab
+let plFilesData=[], plUse={}, plNames={}, plKinds={}, plPicks=[], plPos={}, plLocPos={}, plSeed=1, plLast=null, plSelKey=null, plBusy=false, plAgain=false, plLibCounts={};
+const PL_KINDS=[['city','Cities'],['town','Towns'],['village','Villages'],['industrial','Industrial sites'],['military_base','Military bases'],['military_fob','Military outposts'],['port','Ports'],['castle','Castles'],['airfield','Airfields (built by Atlas)']];
+async function plLoad(){
+  let j; try{ j=await (await fetch('/api/places')).json(); }catch(e){ return; }
+  plFilesData=j.files||[]; plLibCounts={}; Object.values(j.library||{}).forEach(m=>Object.entries(m).forEach(([k,v])=>plLibCounts[k]=(plLibCounts[k]||0)+v));
+  const kinds=['village','town','city','port','industrial','military_base','military_fob','airfield','castle','camp'];
+  let h='';
+  plFilesData.forEach(f=>{
+    if(f.error){ h+='<div class="plcard"><b>'+esc(f.file)+'</b><div class="d badc">Could not be read: '+esc(f.error)+'</div><button onclick="plRemove(\''+esc(f.file)+'\')">Remove</button></div>'; return; }
+    f.places.forEach(q=>{ if(!(q.id in plUse)) plUse[q.id]=true;
+      h+='<div class="plcard"><label style="margin:0;color:var(--text)"><input type="checkbox" '+(plUse[q.id]?'checked':'')+' onchange="plUse[\''+esc(q.id)+'\']=this.checked"> <b>'+esc(plNames[q.id]||q.name)+'</b></label>'+
+        '<div class="d">'+q.objects+' objects, '+q.width+' x '+q.depth+' m'+(q.sea_tied?', stands at the water':'')+(q.has_ground?', ground rises '+q.relief+' m':'')+'</div>'+
+        (q.has_ground?'':'<div class="d badc">No .arc file: the ground under it is taken as flat.</div>')+
+        (q.mods.length?'<div class="d">Mods: '+esc(q.mods.slice(0,5).join(', '))+(q.mods.length>5?' ...':'')+'</div>':'')+
+        '<input type="text" value="'+esc(plNames[q.id]||q.name)+'" onchange="plNames[\''+esc(q.id)+'\']=this.value" title="Name on the map"> '+
+        '<select onchange="plKinds[\''+esc(q.id)+'\']=this.value">'+kinds.map(k=>'<option'+((plKinds[q.id]||q.kind)===k?' selected':'')+'>'+k+'</option>').join('')+'</select></div>'; });
+    if(f.left_out) h+='<div class="plcard"><b>'+esc(f.file)+'</b><div class="d">'+f.left_out+' stray objects (groups of fewer than 8) were left out.</div><button onclick="plRemove(\''+esc(f.file)+'\')">Remove this file</button></div>';
+    else if(f.places.length) h+='<div class="plcard"><div class="d">File: '+esc(f.file)+' ('+f.places.length+' build'+(f.places.length>1?'s':'')+')</div><button onclick="plRemove(\''+esc(f.file)+'\')">Remove this file</button></div>';
+  });
+  $('plMine').innerHTML=h||'<p class="sub">No builds added yet.</p>';
+  if(!$('plCounts').dataset.done){ $('plCounts').dataset.done=1;
+    $('plCounts').innerHTML=PL_KINDS.map(([k,l])=>'<div><label>'+l+'</label><input type="number" min="0" max="40" value="0" id="plc_'+k+'"><div class="hint">'+(k==='airfield'?'Any number.':(plLibCounts[k]||0)+' learned.')+'</div></div>').join(''); }
+}
+function plB64(buf){ let s='',b=new Uint8Array(buf); for(let i=0;i<b.length;i+=0x8000) s+=String.fromCharCode.apply(null,b.subarray(i,i+0x8000)); return btoa(s); }
+async function plUpload(){
+  const fs=[...$('plFiles').files]; if(!fs.length){ $('plUpState').textContent='Choose the files first.'; return; }
+  $('plUpState').textContent='Adding...';
+  try{ for(const f of fs){ await api('/api/places/upload',{name:f.name,data:plB64(await f.arrayBuffer())}); } $('plUpState').textContent='Added '+fs.length+' file'+(fs.length>1?'s':'')+'.'; }
+  catch(e){ $('plUpState').textContent=e.message; }
+  $('plFiles').value=''; plLoad();
+}
+async function plRemove(f){ if(!confirm('Remove '+f+' from the Places folder?')) return; try{ await api('/api/places/remove',{file:f}); }catch(e){} plLoad(); }
+function plShowPicks(){
+  $('plLib').innerHTML=plPicks.map((p,i)=>'<div class="plcard"><b>'+esc(p.name)+'</b><div class="d">'+esc(p.kind)+(p.map?' from '+esc(p.map)+', '+p.buildings+' buildings, '+p.objects+' objects, about '+(2*p.radius)+' m across'+(p.coastal?', on the coast':''):' (Atlas builds it)')+'</div>'+
+    '<input type="text" value="'+esc(p.name)+'" onchange="plPicks['+i+'].name=this.value"> '+(p.map?'<button onclick="plSwap('+i+')">Swap</button> ':'')+'<button onclick="plPicks.splice('+i+',1);plShowPicks()">Remove</button></div>').join('');
+}
+async function plDraw(){
+  const counts={}; let air=0; PL_KINDS.forEach(([k])=>{ const n=+$('plc_'+k).value||0; if(k==='airfield') air=n; else if(n>0) counts[k]=n; });
+  $('plDrawState').textContent='Drawing...';
+  try{ const r=await api('/api/places/draw',{counts,seed:Math.floor(Math.random()*1e9)});
+    let n={}; plPicks=r.picks.map(p=>{ n[p.kind]=(n[p.kind]||0)+1; return Object.assign(p,{key:'L'+Math.random().toString(36).slice(2,9),name:p.kind.replace('_',' ')+' '+n[p.kind],turn:Math.round(Math.random()*24)*15}); });
+    for(let i=0;i<air;i++) plPicks.push({key:'L'+Math.random().toString(36).slice(2,9),kind:'airfield',name:'Airfield '+(i+1),turn:0});
+    const sh=Object.entries(r.short||{}).map(([k,v])=>v+' '+k.replace('_',' ')).join(', ');
+    $('plDrawState').textContent=plPicks.length+' places drawn.'+(sh?' Not enough learned to give you: '+sh+'.':''); plLocPos={}; plShowPicks();
+  }catch(e){ $('plDrawState').textContent=e.message; }
+}
+async function plSwap(i){
+  const old=plPicks[i]; try{ const r=await api('/api/places/draw',{counts:{[old.kind]:1},seed:Math.floor(Math.random()*1e9),skip:plPicks.filter(p=>p.map)});
+    if(r.picks.length){ plPicks[i]=Object.assign(r.picks[0],{key:old.key,name:old.name,turn:old.turn}); plShowPicks(); } else $('plDrawState').textContent='No other '+old.kind+' is left to swap in.'; }catch(e){ $('plDrawState').textContent=e.message; }
+}
+function plSpec(){
+  const builds=[]; plFilesData.forEach(f=>(f.places||[]).forEach(q=>{ if(plUse[q.id]){ const b={id:q.id,name:plNames[q.id]||q.name,kind:plKinds[q.id]||q.kind}; const at=plPos[q.id]; if(at){ b.x=at.x; b.z=at.z; b.yaw=at.yaw||0; } builds.push(b); } }));
+  const locations=plPicks.map(p=>{ const l={id:p.key,type:p.kind,name:p.name,size:'M'}; if(p.map) l.place={map:p.map,x:p.x,z:p.z,turn:p.turn||0,keep:true}; const at=plLocPos[p.key]; if(at) l.pin=[at.x,at.z]; return l; });
+  return {name:$('plName').value||'My Places Map',size_m:+$('plSize').value,seed:plSeed,land_only:false,copy_real:true,locations,builds,
+    terrain:{style:$('plStyle').value,land_percent:+$('plLand').value||55,ruggedness:+$('plRug').value||4,forest_percent:+$('plForest').value||45,max_height_m:120+60*(+$('plRug').value||4)}};
+}
+function plNewLand(){ plSeed=1+Math.floor(Math.random()*99998); plPos={}; plLocPos={}; plPropose(true); }
+async function plPropose(scroll){
+  if(plBusy){ plAgain=true; return; } plBusy=true; $('plState').textContent='Working out the land...';
+  const sp=plSpec(); if(!sp.builds.length&&!sp.locations.length){ $('plState').textContent='Tick at least one build or draw some places first.'; plBusy=false; return; }
+  try{ const o=await api('/api/option',{spec:sp,seed:plSeed,px:1000});
+    if(o.error) throw new Error(o.error);
+    plLast=o; (o.builds||[]).forEach(b=>plPos[b.id]={x:b.x,z:b.z,yaw:b.yaw}); (o.locs||[]).forEach(l=>{ if(!plLocPos[l.id]) plLocPos[l.id]={x:l.x,z:l.z}; });
+    $('plImg').src=o.image; $('plMapBox').classList.remove('hide'); plMarkers();
+    const missing=sp.builds.filter(b=>!(o.builds||[]).some(x=>x.id===b.id)).map(b=>b.name);
+    $('plNotes').textContent=(missing.length?'No room was found for: '+missing.join(', ')+'. Try a larger map, less sea, or drag other places apart. ':'')+(o.notes||[]).filter(t=>t.indexOf('set down')<0).map(t=>t.replace('Places: ','')).join(' ');
+    $('plState').textContent='Land is '+o.land+'% of the map, highest point '+o.highest+' m.';
+    if(scroll) $('plMapBox').scrollIntoView({behavior:'smooth'});
+  }catch(e){ $('plState').textContent=e.message; }
+  plBusy=false; if(plAgain){ plAgain=false; plPropose(false); }
+}
+function plMarkers(){
+  const box=$('plMap'); [...box.querySelectorAll('.plm')].forEach(e=>e.remove()); if(!plLast) return;
+  const S=plLast.size_m, add=(key,cls,x,z,w,d,yaw,name)=>{ const e=document.createElement('div'); e.className='plm '+cls+(plSelKey===key?' sel':''); e.dataset.key=key;
+    e.style.width=(100*w/S)+'%'; e.style.height=(100*d/S)+'%'; e.style.left=(100*(x-w/2)/S)+'%'; e.style.top=(100*(1-(z+d/2)/S))+'%'; e.style.transform='rotate('+yaw+'deg)';
+    e.innerHTML='<span style="transform:translateX(-50%) rotate('+(-yaw)+'deg)">'+esc(name)+'</span>'; e.onpointerdown=ev=>plDown(ev,e,key); box.appendChild(e); };
+  (plLast.builds||[]).forEach(b=>add('B:'+b.id,'own',b.x,b.z,Math.max(2*b.half[0],S/60),Math.max(2*b.half[1],S/60),b.yaw,b.name));
+  (plLast.locs||[]).forEach(l=>{ const r=Math.max(l.radius,S/80); add('L:'+l.id,'lib',l.x,l.z,2*r,2*r,0,l.name); });
+}
+function plDown(ev,el,key){
+  ev.preventDefault(); plSelKey=key; [...$('plMap').querySelectorAll('.plm')].forEach(e=>e.classList.toggle('sel',e===el));
+  $('plSel').textContent='Selected: '+el.textContent; const box=$('plMap').getBoundingClientRect(), S=plLast.size_m; let moved=false;
+  const x0=ev.clientX,y0=ev.clientY,l0=parseFloat(el.style.left),t0=parseFloat(el.style.top);
+  const mv=e=>{ const dx=(e.clientX-x0)/box.width*100, dy=(e.clientY-y0)/box.height*100; if(Math.abs(dx)+Math.abs(dy)>0.3) moved=true; el.style.left=(l0+dx)+'%'; el.style.top=(t0+dy)+'%'; };
+  const up=()=>{ window.removeEventListener('pointermove',mv); window.removeEventListener('pointerup',up); if(!moved) return;
+    const w=parseFloat(el.style.width), h=parseFloat(el.style.height), x=(parseFloat(el.style.left)+w/2)/100*S, z=(1-(parseFloat(el.style.top)+h/2)/100)*S;
+    if(key[0]==='B'){ const id=key.slice(2); plPos[id]=Object.assign(plPos[id]||{yaw:0},{x:Math.round(x),z:Math.round(z)}); } else plLocPos[key.slice(2)]={x:Math.round(x),z:Math.round(z)};
+    plPropose(false); };
+  window.addEventListener('pointermove',mv); window.addEventListener('pointerup',up);
+}
+function plTurn(deg){
+  if(!plSelKey){ $('plSel').textContent='Click a place on the map first.'; return; }
+  if(plSelKey[0]==='B'){ const id=plSelKey.slice(2); if(plPos[id]) plPos[id].yaw=((plPos[id].yaw||0)+deg+360)%360; }
+  else { const p=plPicks.find(q=>q.key===plSelKey.slice(2)); if(!p||!p.map){ $('plSel').textContent='Airfields are turned by Atlas to suit the land.'; return; } p.turn=((p.turn||0)+deg+360)%360;
+    const l=(plLast.locs||[]).find(q=>q.id===p.key); if(l&&!plLocPos[p.key]) plLocPos[p.key]={x:l.x,z:l.z}; }
+  plPropose(false);
+}
+async function plBuild(){
+  (plLast&&plLast.locs||[]).forEach(l=>{ if(!plLocPos[l.id]) plLocPos[l.id]={x:l.x,z:l.z}; });      // build exactly what is on screen
+  const sp=plSpec(); $('plBuildState').textContent='Starting...';
+  try{ await api('/api/build',{spec:sp}); }catch(e){ $('plBuildState').textContent=e.message; return; }
+  $('plBuildState').textContent=''; tab('Build'); $('nextBox').classList.add('hide'); $('buildBtn').disabled=true;
+  ['playBtn','outBtn','logBtn','locBtn'].forEach(b=>$(b).classList.add('hide')); $('log').textContent=''; logCount=0; $('buildState').textContent='Building...';
+  clearInterval(poll); poll=setInterval(tick,900); $('log').scrollIntoView({behavior:'smooth'});
+}
 async function init(){
   const s=await api('/api/status'); types=s.types; spec=s.default_spec; $('ver').textContent='v'+s.version; loadOld(); setTimeout(async()=>{ try{ showUpdate(await api('/api/status')); }catch(e){} },12000);
   try{ const j=await (await fetch('/api/job?since=0')).json(); if(j.running){ logCount=0; clearInterval(poll); poll=setInterval(tick,900); } }catch(e){}
@@ -436,7 +591,7 @@ async function saveMods(){
   await api('/api/settings',{mods_off:off,mod_share:+$('modShare').value,mod_trees:$('modTrees').checked});
 }
 async function openRoles(){ try{ await api('/api/open',{what:'roles'}); }catch(e){ alert(e.message); } }
-function tab(n){ document.querySelector('main').style.maxWidth=(n==='Paint'?'none':''); ['Home','Build','Lib','Guide','Paint'].forEach(k=>{ $('tab'+k).classList.toggle('hide',k!==n); $('t'+k).classList.toggle('on',k===n); }); window.scrollTo(0,0); }
+function tab(n){ document.querySelector('main').style.maxWidth=(n==='Paint'?'none':''); ['Home','Build','Places','Lib','Guide','Paint'].forEach(k=>{ $('tab'+k).classList.toggle('hide',k!==n); $('t'+k).classList.toggle('on',k===n); }); window.scrollTo(0,0); }
 function showUpdate(s){ if(s.update){ const u=$('updBadge'); u.textContent='Version '+s.update.version+' is out: download'; u.href=s.update.url; u.classList.remove('hide'); } }
 function showSteps(s){
   const st=s.steps||[], bad=st.filter(x=>!x.ok).length; $('setupCard').classList.toggle('hide',!bad);

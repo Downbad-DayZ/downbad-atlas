@@ -10,8 +10,9 @@ import math
 import numpy as np
 from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
+from . import places as _places
 
-VERSION = "1.6.8"
+VERSION = "1.7.0"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
@@ -51,6 +52,7 @@ def clean_spec(spec):
     for k in ("wild", "site_scale", "rock_scale", "retire", "lakes", "relief", "plan_seed", "no_trees", "mountain_height"):      # the island plan and its dials
         if k in spec:
             s[k] = spec[k]
+    s["builds"] = [dict(b) for b in (spec.get("builds") or []) if isinstance(b, dict) and b.get("id")][:400]
     s["land_only"] = spec.get("land_only", True) is not False   # Atlas shapes the land; people build the places
     s["copy_real"] = (spec.get("copy_real", False) is True) and not s["land_only"]
     if s["terrain"].get("biome") not in BIOMES:
@@ -93,7 +95,15 @@ def assign_places(spec):
     import numpy as np
     rng = np.random.default_rng(int(spec.get("seed", 1)) + 99)
     used = set()
+    by_key = {(p["map"], p["x"], p["z"]): i for i, p in enumerate(places)}
     for l in spec["locations"]:
+        pl = l.get("place")
+        if isinstance(pl, dict) and pl.get("keep") and (pl.get("map"), pl.get("x"), pl.get("z")) in by_key:
+            i = by_key[(pl["map"], pl["x"], pl["z"])]     # picked by hand on the Places tab: not drawn again
+            used.add(i)
+            pl["turn"] = float(pl.get("turn") or 0.0)
+            l["radius_m"] = places[i]["radius"]
+            continue
         l.pop("place", None); l.pop("radius_m", None)
         t = str(l.get("type", ""))
         if t == "airfield":
@@ -166,12 +176,16 @@ def make_world(spec, log=print):
                 dense += [(x0 + (x1 - x0) * i / k, z0 + (z1 - z0) * i / k) for i in range(k)]
             extra += [(kind, float(a), float(b), r, -1) for a, b in dense + [pts[-1]]]
         spec["paint"] = list(spec.get("paint") or []) + extra
+        spec["_locs"] = [dict(x=s_["x"], z=s_["z"], radius=s_.get("r") or 60.0) for s_ in wild["sites"] if "x" in s_ and "z" in s_]
+        _places.apply(h, spec, log)
         _sculpted(h, spec, log)
         layout.causeways(h, spec["size_m"] / h.shape[0], wild["roads"], log)     # no road is left under sculpted water
         if not spec.get("_preview"):
             _st.remember_plan(cls_, wild["sites"], wild["roads"])
         return h, locs, []
     rds = roads.build_roads(h, locs, spec["size_m"], log)
+    spec["_locs"] = [dict(x=l["x"], z=l["z"], radius=l.get("radius") or 150.0) for l in locs]
+    _places.apply(h, spec, log)        # your own builds: set down after the roads, so no road is cut through one
     _sculpted(h, spec, log)
     return h, locs, rds
 
@@ -195,7 +209,11 @@ def option(spec, seed, px=640):
     im = surface.preview_image(h, s, locs, rds, px)
     return dict(seed=seed, image=_png64(im), land=round(100 * float((h > 0).mean())),
                 highest=round(float(h.max())), tight=[l["name"] for l in locs if l.get("squeezed")],
-                counts=locations.count_by_type(locs))
+                counts=locations.count_by_type(locs), size_m=s["size_m"], builds=s.get("_builds") or [],
+                locs=[dict(id=l["id"], name=l["name"], type=l["type"], x=round(float(l["x"]), 1), z=round(float(l["z"]), 1),
+                           radius=round(float(l.get("radius") or 100)), turn=float((l.get("place") or {}).get("turn") or 0.0),
+                           copied=bool(l.get("place"))) for l in locs],
+                notes=[t for t in lines if t.startswith("Places:")])
 
 
 class Job:
@@ -492,6 +510,7 @@ def run_build(spec, settings, job):
         s["edits_follow_slope"] = settings.get("edits_follow_slope") is True
         s["edits_fit_land"] = settings.get("edits_fit_land") is True
         h, locs, rds = make_world(s, job.log)
+        _places.write_edit(export.class_name(s["name"]), s, job.log)
         key = (settings.get("api_key") or "").strip()
         if key and locs and not s.get("land_only"):
             try:

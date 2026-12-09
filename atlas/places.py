@@ -15,6 +15,7 @@ from . import edits as _edits
 LIB_DIR = os.path.join(_dirs.DATA_DIR, "Places")
 CELL = 4.0            # metres between the points of a place's own ground
 EDGE = 45.0           # metres over which a place's ground fades into the land around it
+NEAR = 18.0           # metres round every object where the build's own ground is used in full
 SEA_TIED = 1.2        # a build whose lowest ground is under this height (metres above the sea) stands at the water
 
 KINDS = [   # first match wins: (kind, words looked for in type and model names, how many objects must match)
@@ -95,12 +96,23 @@ def study(p):
 
 def _ground(p, pos, cx, cz):
     """The ground the place was built on, as a small grid of heights round its middle (north up, like the land)."""
-    r = p["radius"]
+    r = p["radius"] + NEAR + EDGE                          # the grid reaches as far as the build's ground does
     n = int(math.ceil(2 * r / CELL)) + 1
     xs = (np.arange(n) - (n - 1) / 2.0) * CELL                  # east
     zs = ((n - 1) / 2.0 - np.arange(n)) * CELL                  # row 0 is the north edge
     gx, gz = np.meshgrid(xs, zs)
     known = np.array([o["g"] is not None for o in p["objects"]])
+    # how far each grid point is from the nearest object: the build's ground only counts close to what was built
+    ax, az = pos[:, 0] - cx, pos[:, 2] - cz
+    o_ = np.argsort(az)
+    ax, az = ax[o_], az[o_]
+    near = np.full((n, n), 1e9)
+    for i in range(n):
+        a, b = np.searchsorted(az, zs[i] - (NEAR + EDGE)), np.searchsorted(az, zs[i] + (NEAR + EDGE))
+        if b > a:
+            near[i] = np.sqrt(((gx[i][:, None] - ax[None, a:b]) ** 2 + (zs[i] - az[None, a:b]) ** 2).min(1))
+    t = np.clip(1.0 - (near - NEAR) / EDGE, 0.0, 1.0)
+    p["weight"] = (t * t * (3 - 2 * t)).astype(np.float32)
     if not known.any():
         p["base"] = float(np.percentile(pos[:, 1], 10))          # no ground on record: taken as flat under the build
         p["patch"] = np.zeros((n, n), np.float32)
@@ -197,11 +209,10 @@ def _weights(p, n, cell, x, z, yaw_deg):
     tx, ty = fx - x0, fy - y0
     local = (patch[y0, x0] * (1 - tx) * (1 - ty) + patch[y0, x1] * tx * (1 - ty)
              + patch[y1, x0] * (1 - tx) * ty + patch[y1, x1] * tx * ty)
-    # how far outside the build's own outline (a box round its objects, plus a little)
-    dx = np.maximum(np.abs(lx) - (p["half"][0] + 8.0), 0.0)
-    dz = np.maximum(np.abs(lz) - (p["half"][1] + 8.0), 0.0)
-    t = np.clip(1.0 - np.hypot(dx, dz) / EDGE, 0.0, 1.0)
-    w = t * t * (3 - 2 * t)
+    wg = p["weight"]
+    w = (wg[y0, x0] * (1 - tx) * (1 - ty) + wg[y0, x1] * tx * (1 - ty) + wg[y1, x0] * (1 - tx) * ty + wg[y1, x1] * tx * ty)
+    inside = (np.abs(lx) <= (m - 1) / 2.0 * CELL) & (np.abs(lz) <= (m - 1) / 2.0 * CELL)
+    w = np.where(inside, w, 0.0)
     return (slice(r0, r1 + 1), slice(c0, c1 + 1)), w, local
 
 
@@ -243,7 +254,7 @@ def objects_at(p, x, z, yaw_deg, level):
     return out
 
 
-def propose(places, h, size_m, seed=1):
+def propose(places, h, size_m, seed=1, taken=()):
     """Where each place could go on the land: the ones that stood at the water on low shore, the rest on the
     flattest free ground, none overlapping. Returns [(index, x, z, yaw)] in the order given; a place that could
     not be fitted is left out."""
@@ -256,7 +267,7 @@ def propose(places, h, size_m, seed=1):
     ys, xs = np.mgrid[0:hs.shape[0], 0:hs.shape[1]]
     wx, wz = xs * k * cell, (n - 1 - ys * k) * cell
     rng = np.random.default_rng(seed)
-    taken, out = [], []
+    taken, out = [tuple(t) for t in taken], []
     order = sorted(range(len(places)), key=lambda i: (not places[i].get("sea_tied"), -places[i]["radius"]))
     for i in order:
         p = places[i]
@@ -278,4 +289,227 @@ def propose(places, h, size_m, seed=1):
         taken.append((x, z, r))
         out.append((i, x, z, 0.0))
     out.sort(key=lambda t: t[0])
+    return out
+
+
+# ------------------------------------------------------------------ the builds kept in the Places folder
+_CACHE = {}
+
+
+def library(log=lambda m: None):
+    """Every build in the Places folder, as places. A file holding several builds is taken apart; each piece has
+    the id "<file>#<number>". Files are only read again when they change."""
+    os.makedirs(LIB_DIR, exist_ok=True)
+    stems = {}
+    for fn in sorted(os.listdir(LIB_DIR)):
+        stem, ext = os.path.splitext(fn)
+        if ext.lower() in (".dze", ".arc"):
+            stems.setdefault(stem, []).append(os.path.join(LIB_DIR, fn))
+    out = []
+    for stem, paths in stems.items():
+        stamp = tuple(sorted((p, os.path.getmtime(p), os.path.getsize(p)) for p in paths))
+        got = _CACHE.get(stem)
+        if not got or got[0] != stamp:
+            try:
+                raw = read(paths[0], log, whole=False)
+                parts, left = split(raw)
+                if len(parts) <= 1:                    # one build: nothing is a stray, an outlying piece belongs to it
+                    raw["name"] = stem
+                    parts, left = [study(raw)], 0
+                for k, q in enumerate(parts):
+                    q["id"] = f"{stem}#{k + 1}"
+                got = (stamp, parts, left, "")
+            except Exception as e:
+                got = (stamp, [], 0, str(e))
+            _CACHE[stem] = got
+        out.append(dict(file=stem, places=got[1], left_out=got[2], error=got[3]))
+    for gone in set(_CACHE) - set(stems):
+        _CACHE.pop(gone, None)
+    return out
+
+
+def get(pid):
+    for f in library():
+        for q in f["places"]:
+            if q["id"] == pid:
+                return q
+    return None
+
+
+def save_upload(name, data):
+    """Keeps an uploaded .dze or .arc in the Places folder."""
+    base = os.path.basename(str(name).replace("\\", "/"))
+    stem, ext = os.path.splitext(base)
+    if ext.lower() not in (".dze", ".arc"):
+        raise ValueError("Only .dze and .arc files can be added as places.")
+    if len(data) > 200 * 1024 * 1024:
+        raise ValueError("That file is larger than 200 MB.")
+    os.makedirs(LIB_DIR, exist_ok=True)
+    dest = os.path.join(LIB_DIR, _slug(stem) + ext.lower())
+    with open(dest, "wb") as f:
+        f.write(data)
+    return dest
+
+
+def remove(stem):
+    n = 0
+    for ext in (".dze", ".arc"):
+        p = os.path.join(LIB_DIR, _slug(stem) + ext)
+        if os.path.isfile(p):
+            os.remove(p)
+            n += 1
+    return n
+
+
+# ------------------------------------------------------------------ into a map
+def apply(h, spec, log=lambda m: None):
+    """Sets every build the map asks for (spec["builds"]: id, and x, z, yaw once it has been given a spot) down on
+    the land, reshaping the ground under each. Builds with no spot yet are given one. What was done is kept in
+    spec["_builds"] for the picture, for the roads and for writing the objects out."""
+    asked = [b for b in (spec.get("builds") or []) if isinstance(b, dict) and b.get("id")]
+    spec["_builds"] = []
+    if not asked:
+        return
+    size_m = float(spec["size_m"])
+    found = [(b, get(str(b["id"]))) for b in asked]
+    for b, p in found:
+        if p is None:
+            log(f"Places: the build '{b['id']}' is no longer in the Places folder. It was left out.")
+    found = [(b, p) for b, p in found if p is not None]
+    loose = [k for k, (b, p) in enumerate(found) if not (_isnum(b.get("x")) and _isnum(b.get("z")))]
+    spots = {}
+    if loose:
+        fixed = [(float(b["x"]), float(b["z"]), p["radius"]) for k, (b, p) in enumerate(found) if k not in loose]
+        fixed += [(float(l["x"]), float(l["z"]), float(l.get("radius") or 150.0)) for l in (spec.get("_locs") or [])]
+        for i, x, z, yaw in propose([found[k][1] for k in loose], h, size_m, int(spec.get("seed", 1)), taken=fixed):
+            spots[loose[i]] = (x, z, yaw)
+    for k, (b, p) in enumerate(found):
+        if k in spots:
+            x, z, yaw = spots[k]
+        elif k in loose:
+            log(f"Places: no room was found for '{p['name']}' on this land. It was left out; a larger map or fewer "
+                "places would fit it.")
+            continue
+        else:
+            x, z, yaw = float(b["x"]), float(b["z"]), float(b.get("yaw") or 0.0)
+        r = p["radius"]
+        x, z = min(max(x, r + 20), size_m - r - 20), min(max(z, r + 20), size_m - r - 20)
+        n_ = h.shape[0]
+        around = float(h[int(min(max(n_ - 1 - z / (size_m / n_), 0), n_ - 1)), int(min(max(x / (size_m / n_), 0), n_ - 1))])
+        level = set_down(h, size_m, p, x, z, yaw)
+        name_ = str(b.get("name") or p["name"])
+        if p.get("sea_tied") and around > level + 6.0:
+            log(f"Places: {name_} was built at the water, and the land where it now stands is {around - level:.0f} m "
+                "higher, so it sits in a hollow. Move it to a shore.")
+        elif p.get("sea_tied") and around < -3.0:
+            log(f"Places: {name_} now stands out in the sea ({-around:.0f} m deep there), on ground raised for it. "
+                "Move it to a shore.")
+        spec["_builds"].append(dict(id=p["id"], name=str(b.get("name") or p["name"]), kind=str(b.get("kind") or p["kind"]),
+                                    x=round(x, 1), z=round(z, 1), yaw=round(yaw, 1), level=level, radius=round(r),
+                                    half=[round(v, 1) for v in p["half"]], objects=len(p["objects"])))
+    if spec["_builds"]:
+        log(f"Places: {len(spec['_builds'])} of your own builds set down, the land reshaped under each: "
+            + ", ".join(f"{b['name']} at {b['x']:.0f}, {b['z']:.0f}" for b in spec["_builds"][:8])
+            + (" ..." if len(spec["_builds"]) > 8 else ""))
+
+
+def _isnum(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _ypr(m12):
+    """Yaw, pitch, roll (degrees) and scale of a transform, the opposite of edits.matrix."""
+    side, fwd = np.array(m12[0:3], np.float64), np.array(m12[6:9], np.float64)
+    sc = float(np.linalg.norm(side)) or 1.0
+    side, fwd = side / sc, fwd / (float(np.linalg.norm(fwd)) or 1.0)
+    pitch = math.asin(max(-1.0, min(1.0, fwd[1])))
+    yaw = math.atan2(fwd[0], fwd[2])
+    side0 = np.array([math.cos(yaw), 0.0, -math.sin(yaw)])
+    up0 = np.cross(fwd, side0)
+    roll = math.atan2(-float(side @ up0), float(side @ side0))
+    return [math.degrees(yaw) % 360.0, math.degrees(pitch), math.degrees(roll)], sc
+
+
+EDIT_NAME = "atlas_places"
+
+
+def write_edit(cls, spec, log=lambda m: None):
+    """Writes the builds, where they now stand, as an editor file pair in this map's Edits folder
+    (atlas_places.dze and .arc). From there they are built into the map by the same path as any build made in
+    Architect: exact positions, the mods' models carried along, trees kept off them."""
+    import struct
+    folder = os.path.join(_edits.EDITS_DIR, cls)
+    dze, arc = os.path.join(folder, EDIT_NAME + ".dze"), os.path.join(folder, EDIT_NAME + ".arc")
+    done = spec.get("_builds") or []
+    if not done:
+        for f in (dze, arc):
+            if os.path.isfile(f):
+                os.remove(f)
+        return 0
+    os.makedirs(folder, exist_ok=True)
+
+    def s(t):
+        b = str(t).encode("utf-8")
+        return struct.pack("<i", len(b)) + b
+
+    def fa(v):
+        return struct.pack("<i", len(v)) + struct.pack(f"<{len(v)}f", *v)
+    body, lines, n = [], [json.dumps(dict(arc=1, world=cls, build=0, by="atlas places"))], 0
+    for b in done:
+        p = get(b["id"])
+        if p is None:
+            continue
+        for t, model, m12, sc in objects_at(p, b["x"], b["z"], b["yaw"], b["level"]):
+            ypr, scale = _ypr(m12)
+            pos = [float(np.float32(v)) for v in m12[9:12]]          # as the .dze will hold them
+            m12 = list(m12[:9]) + pos
+            name = t or model.split("\\")[-1]
+            body.append(s(name) + s(name) + fa(pos) + fa([float(np.float32(v)) for v in ypr]) + struct.pack("<f", scale)
+                        + struct.pack("<6i", 0, 0, 0, 0, 0, 0) + s("") + struct.pack("<i", 0))
+            lines.append(json.dumps(dict(t=name, m=model, x=[round(float(v), 6) for v in m12], o=[round(v, 4) for v in ypr],
+                                         s=round(scale, 5)), separators=(",", ":")))
+            n += 1
+    head = s("EditorBinned") + struct.pack("<i", 8) + s(cls) + fa([0.0, 0.0, 0.0]) + s("") + struct.pack("<i", 0) \
+        + struct.pack("<2i", 0, 0) + struct.pack("<i", n)
+    with open(dze, "wb") as f:
+        f.write(head + b"".join(body) + struct.pack("<i", 0))
+    with open(arc, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    log(f"Places: {n:,} objects from {len(done)} of your builds written for building in ({EDIT_NAME}.dze).")
+    return n
+
+
+def draw(real, counts, seed=1, skip=()):
+    """Picks places at random from the ones learned from finished maps: counts is {kind: how many}. Returns the
+    picks (never one in `skip`, never the same one twice) and what could not be found."""
+    rng = np.random.default_rng(int(seed))
+    used = {tuple(k) for k in skip}
+    picks, short = [], {}
+    for kind, n in counts.items():
+        try:
+            n = max(0, min(int(n), 60))
+        except (TypeError, ValueError):
+            continue
+        pool = [p for p in real if p.get("kind") == kind and "ground" in p and (p["map"], p["x"], p["z"]) not in used]
+        rng.shuffle(pool)
+        for p in pool[:n]:
+            used.add((p["map"], p["x"], p["z"]))
+            picks.append(real_card(p))
+        if len(pool) < n:
+            short[kind] = n - len(pool)
+    return picks, short
+
+
+def real_card(p):
+    return dict(map=p["map"], x=p["x"], z=p["z"], kind=p["kind"], buildings=int(p.get("buildings") or 0),
+                objects=len(p.get("objects") or []), radius=int(p.get("radius") or 0), coastal=bool(p.get("coastal")),
+                roads=int(p.get("roads") or 0))
+
+
+def real_counts(real):
+    out = {}
+    for p in real:
+        if "ground" in p:
+            out.setdefault(p["map"], {}).setdefault(p["kind"], 0)
+            out[p["map"]][p["kind"]] += 1
     return out

@@ -374,6 +374,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(dict(projects=pipeline.saved_projects(load_settings())))
         if path == "/api/mods":
             return self._send(dict(mods=installed_mods(load_settings())))
+        if path == "/api/places":
+            from . import places as _places
+            files = [dict(file=f["file"], error=f["error"], left_out=f["left_out"],
+                          places=[dict(_places.card(q), id=q["id"]) for q in f["places"]]) for f in _places.library()]
+            return self._send(dict(files=files, folder=_places.LIB_DIR, library=_places.real_counts(pipeline.real_places())))
         if path in ("/api/paint", "/api/tile"):
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             try:
@@ -455,6 +460,23 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     return self._send(pipeline.option(data.get("spec") or {}, int(data.get("seed") or 1),
                                                       int(data.get("px") or 640)))
+            if path == "/api/places/upload":
+                import base64
+                from . import places as _places
+                try:
+                    _places.save_upload(str(data.get("name") or ""), base64.b64decode(str(data.get("data") or "")))
+                except (ValueError, OSError) as e:
+                    return self._send(dict(error=str(e)), 400)
+                return self._send(dict(ok=True))
+            if path == "/api/places/remove":
+                from . import places as _places
+                return self._send(dict(removed=_places.remove(str(data.get("file") or ""))))
+            if path == "/api/places/draw":
+                from . import places as _places
+                counts = data.get("counts") if isinstance(data.get("counts"), dict) else {}
+                skip = [(str(k.get("map")), k.get("x"), k.get("z")) for k in (data.get("skip") or []) if isinstance(k, dict)]
+                picks, short = _places.draw(pipeline.real_places(), counts, int(data.get("seed") or 1), skip)
+                return self._send(dict(picks=picks, short=short))
             if path == "/api/build":
                 if JOB.running:
                     return self._send(dict(error="A build is already running."), 409)
