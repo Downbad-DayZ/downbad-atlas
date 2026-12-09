@@ -31,8 +31,9 @@ def _slug(name):
     return re.sub(r"[^A-Za-z0-9_\-]+", "_", name).strip("_")[:60] or "place"
 
 
-def read(path, log=lambda m: None):
-    """One editor build as a place. `path` is the .dze or the .arc; whichever exists beside it is used too."""
+def read(path, log=lambda m: None, whole=True):
+    """One editor build as a place. `path` is the .dze or the .arc; whichever exists beside it is used too.
+    whole=False only reads the objects (for a file of many builds that is about to be taken apart)."""
     stem = os.path.splitext(path)[0]
     dze, arc = stem + ".dze", stem + ".arc"
     name = os.path.basename(stem)
@@ -61,7 +62,8 @@ def read(path, log=lambda m: None):
         raise ValueError(f"There is no .dze or .arc file at {stem}")
     if not objs:
         raise ValueError(f"{name} has no objects in it.")
-    return study(dict(name=name, world=world, objects=objs, has_ground=ground))
+    p = dict(name=name, world=world, objects=objs, has_ground=ground)
+    return study(p) if whole else p
 
 
 def study(p):
@@ -109,13 +111,59 @@ def _ground(p, pos, cx, cz):
     base = float(np.median(sg))
     # each grid point takes the heights of the objects near it, the nearest counting most
     out = np.zeros((n, n), np.float64)
+    order = np.argsort(sz)
+    sx, sz, sg = sx[order], sz[order], sg[order]
     for i in range(n):
-        d2 = (gx[i][:, None] - sx[None, :]) ** 2 + (gz[i][:, None] - sz[None, :]) ** 2
+        reach = 30.0
+        while True:                                        # only the objects in a band round this row
+            a, b = np.searchsorted(sz, zs[i] - reach), np.searchsorted(sz, zs[i] + reach)
+            if b - a >= min(12, len(sz)) or reach > 4 * r + 100:
+                break
+            reach *= 2
+        bx, bz, bg = sx[a:b], sz[a:b], sg[a:b]
+        d2 = (gx[i][:, None] - bx[None, :]) ** 2 + (zs[i] - bz[None, :]) ** 2
         w = 1.0 / (d2 + 4.0) ** 2
-        out[i] = (w * sg[None, :]).sum(1) / w.sum(1)
+        out[i] = (w * bg[None, :]).sum(1) / w.sum(1)
     p["base"] = base
     p["patch"] = (out - base).astype(np.float32)
     p["sea_tied"] = bool(sg.min() < SEA_TIED)
+
+
+def split(p, gap=60.0, smallest=8):
+    """One file holding many builds, taken apart: objects closer than `gap` metres to each other (in a chain) are one
+    build. Returns the builds largest first, named after the file with a number; groups of fewer than `smallest`
+    objects (a stray sign, a lone wreck) are left out and counted. Returns (places, objects left out)."""
+    pts = np.array([[o["x"][9], o["x"][11]] for o in p["objects"]], np.float64)
+    step = gap / 3.0                                       # objects are joined through the squares they stand in
+    key = np.floor(pts / step).astype(np.int64)
+    cells = {}
+    for i, k in enumerate(map(tuple, key.tolist())):
+        cells.setdefault(k, []).append(i)
+    label, groups = {}, {}
+    for start in cells:
+        if start in label:
+            continue
+        label[start] = start
+        todo, members = [start], []
+        while todo:
+            cx, cz = todo.pop()
+            members.extend(cells[(cx, cz)])
+            for dx in range(-3, 4):
+                for dz in range(-3, 4):
+                    nb = (cx + dx, cz + dz)
+                    if nb in cells and nb not in label:
+                        label[nb] = start
+                        todo.append(nb)
+        groups[start] = members
+    out, dropped = [], 0
+    for members in sorted(groups.values(), key=len, reverse=True):
+        if len(members) < smallest:
+            dropped += len(members)
+            continue
+        q = dict(name=f"{p['name']} {len(out) + 1:02d}", world=p["world"], has_ground=p["has_ground"],
+                 objects=[p["objects"][i] for i in members])
+        out.append(study(q))
+    return out, dropped
 
 
 def card(p):
