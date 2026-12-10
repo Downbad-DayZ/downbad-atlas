@@ -68,6 +68,11 @@ def clean_spec(spec):
         s["terrain"].pop("ground", None)  # not chosen: follows the forest type
     if s["terrain"].get("style") not in terrain.STYLES:
         s["terrain"]["style"] = "island"
+    for k_, ok_, d_ in (("coast", terrain.COASTS, "normal"), ("mountains", terrain.MOUNTAINS, "rolling"), ("beaches", terrain.BEACHES, "normal")):
+        if s["terrain"].get(k_) not in ok_:
+            s["terrain"][k_] = d_
+    if s["terrain"].get("river") not in (True, False):
+        s["terrain"]["river"] = False
     return s
 
 
@@ -161,6 +166,19 @@ def _sculpted(h, spec, log):
     _studio.apply_to(h, export.class_name(spec.get("name") or ""), log)
 
 
+def fit_copied_ground(h, spec, locs, log=print):
+    """Fits the land under every copied place to the ground each of its pieces stood on, all places at once."""
+    from . import populate as _pop
+    by_key = {(p["map"], p["x"], p["z"]): p for p in real_places()}
+    pts = []
+    for l in locs:
+        pl = l.get("place")
+        place = by_key.get((pl.get("map"), pl.get("x"), pl.get("z"))) if pl else None
+        if place is not None and l.get("_core") is not None:
+            pts += _pop.piece_ground(l, place)
+    return terrain.fit_to_pieces(h, spec["size_m"] / h.shape[0], pts, log=log)
+
+
 def make_world(spec, log=print):
     """Heights with every location placed and levelled, plus roads."""
     assign_places(spec)
@@ -177,6 +195,9 @@ def make_world(spec, log=print):
         log(f"Fine land: one height every {spec['size_m'] / spec['grid']:.1f} m.")
     else:
         h = terrain.generate_heights(spec, log)
+    if (spec.get("terrain") or {}).get("river") and not spec.get("wild"):
+        from . import layout as _lay
+        _lay._water(h, spec["size_m"] / h.shape[0], int(spec.get("seed", 1)), log)    # lakes and a river, before places are set out
     locs = locations.place_locations(h, spec, log)
     by_key = {(p["map"], p["x"], p["z"]): p for p in real_places()}
     for l in locs:
@@ -226,11 +247,43 @@ def make_world(spec, log=print):
     spec["_locs"] = [dict(x=l["x"], z=l["z"], radius=l.get("radius") or 150.0) for l in locs]
     _places.apply(h, spec, log)        # your own builds, each on the ground it was built on
     _places.carve_lakes(h, spec, log)
+    fit_copied_ground(h, spec, locs, log)
     own = _places.as_sites(spec, h.shape[0])
     spec["_own_sites"] = own
     rds = roads.build_roads(h, locs + own, spec["size_m"], log)      # the road network reaches your builds too
+    grade_roads(h, spec, locs, rds, log)
     _sculpted(h, spec, log)
     return h, locs, rds
+
+
+def grade_roads(h, spec, locs, rds, log=print):
+    """Gives every road Atlas lays a bed: level from side to side, never steeper than a road may be (8% for the
+    highway, 11% for roads to places, 15% for tracks), banked up over water. The ground of a copied place is not
+    touched: its own streets were fitted already, and the new road meets them at its edge."""
+    if not rds:
+        return
+    n = h.shape[0]
+    cell = spec["size_m"] / n
+    keep = np.zeros(h.shape, bool)
+    t = getattr(terrain.fit_to_pieces, "touched", None)
+    if t is not None and t.shape == h.shape:
+        keep |= t
+    for l in locs:
+        if l.get("_core") is not None:
+            y0, y1, x0, x1, core, _ = l["_core"]
+            keep[y0:y1, x0:x1] |= core
+    before = h.copy()
+    for tier, grade, hw in (("highway", 0.08, 6.0 + 1.2 * cell), ("branch", 0.11, 4.5 + 1.2 * cell), ("track", 0.15, 3.0 + 1.0 * cell)):
+        lines = [np.asarray(r["points"], dtype=np.float64) for r in rds if r.get("tier") == tier and len(r["points"]) >= 2]
+        terrain.grade_highways(h, spec["size_m"], lines, lambda m_: None, half_w=hw, max_grade=grade)
+    # the change fades out over the last few squares before a place's own ground, so the bed runs up to it without
+    # a step (a step there leaves the last road pieces standing in the air)
+    from .noise import distance_cells, smoothstep
+    d = distance_cells(keep, max_d=8).astype(np.float32)
+    w = smoothstep(0.0, 6.0, d)
+    h[...] = before + (h - before) * w
+    wet = sum(int(r.get("water_cells") or 0) for r in rds)
+    log(f"Road beds graded for {len(rds)} roads" + (f"; {wet} stretches over water banked up as causeways." if wet else "."))
 
 
 def _png64(im):

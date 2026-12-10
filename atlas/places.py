@@ -504,6 +504,14 @@ def quality(p, have=None):
                 jump = max(float(np.nanmax(np.abs(np.diff(G, axis=0)), initial=0.0)), float(np.nanmax(np.abs(np.diff(G, axis=1)), initial=0.0)))
             if jump > 30.0:
                 rise = max(rise, 999.0)
+            # A cliff inside the place itself (a quarry face, a castle crag) comes along to wherever it is set down,
+            # and on gentle land it stands out as a wall. Steeper than 45 degrees makes a place fair at best, steeper
+            # than 60 degrees awkward.
+            stp = float(p.get("ground_step") or 8.0)
+            if jump > stp * 1.73:
+                rise = max(rise, 2 * GOOD_RISE + 1)
+            elif jump > stp:
+                rise = max(rise, GOOD_RISE + 1)
         fit = 1.0
         if have is not None and p.get("objects"):
             ok = np.array([m in have for m in p["models"]])
@@ -515,7 +523,7 @@ def quality(p, have=None):
 GOOD_RISE, GOOD_FIT = 25.0, 0.8
 
 
-def draw(real, counts, seed=1, skip=(), have=None):
+def draw(real, counts, seed=1, skip=(), have=None, max_grade=2):
     """Picks places at random from the ones learned from finished maps: counts is {kind: how many}. Returns the
     picks (never one in `skip`, never the same one twice) and what could not be found. Places that set down well
     (gentle ground, nearly every piece copyable) are drawn first; the awkward ones only when nothing else is left."""
@@ -533,6 +541,7 @@ def draw(real, counts, seed=1, skip=(), have=None):
             rise, fit = quality(p, have)
             return 0 if rise <= GOOD_RISE and fit >= GOOD_FIT else 1 if rise <= 2 * GOOD_RISE and fit >= 0.6 else 2
         pool.sort(key=grade)                      # stable: still random within each grade
+        pool = [p for p in pool if grade(p) <= max_grade]
         for p in pool[:n]:
             used.add((p["map"], p["x"], p["z"]))
             picks.append(real_card(p, have))

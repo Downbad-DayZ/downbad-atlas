@@ -6,7 +6,7 @@ import sys
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from . import pipeline, planner, build, assets, unpack, roles, harvest, painter, edits, studio
+from . import pipeline, planner, build, assets, unpack, roles, harvest, painter, edits, studio, terrain
 from urllib.parse import parse_qs, urlparse
 from .locations import TYPES
 from . import appdirs as _dirs
@@ -401,6 +401,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(out)
             except (OSError, ValueError) as e:
                 return self._send(dict(error=str(e)), 400)
+        if path == "/api/wipe/profiles":
+            from . import wipe
+            return self._send(dict(profiles=wipe.profiles(), shapes=list(terrain.STYLES), mountains=list(terrain.MOUNTAINS),
+                                   coasts=list(terrain.COASTS), biomes=list(pipeline.BIOMES)))
+        if path == "/api/wipe/list":
+            from . import wipe
+            prof = parse_qs(urlparse(self.path).query).get("profile", [""])[0]
+            return self._send(dict(rounds=wipe.listing(prof)))
+        if path == "/api/wipe/card":
+            from . import wipe
+            rel = parse_qs(urlparse(self.path).query).get("p", [""])[0]
+            full = wipe.card_path(rel)
+            if not full:
+                return self._send(dict(error="not found"), 404)
+            with open(full, "rb") as f:
+                return self._send(f.read(), ctype="image/png")
         if path == "/api/job":
             since = 0
             if "since=" in self.path:
@@ -484,6 +500,35 @@ class Handler(BaseHTTPRequestHandler):
                 skip = [(str(k.get("map")), k.get("x"), k.get("z")) for k in (data.get("skip") or []) if isinstance(k, dict)]
                 picks, short = _places.draw(pipeline.real_places(), counts, int(data.get("seed") or 1), skip, pipeline.copyable())
                 return self._send(dict(picks=picks, short=short))
+            if path == "/api/wipe/profiles":
+                from . import wipe
+                if isinstance(data.get("profiles"), dict):
+                    wipe.save_profiles(data["profiles"])
+                return self._send(dict(profiles=wipe.profiles()))
+            if path == "/api/wipe/make":
+                from . import wipe
+                if JOB.running:
+                    return self._send(dict(error="Atlas is busy with another job. Wait until it says Done."), 409)
+                JOB.lines, JOB.error, JOB.result, JOB.progress = [], None, None, 0.0
+
+                def make(prof, n):
+                    folders = wipe.candidates(prof, n, log=JOB.log, job=JOB)
+                    JOB.result = dict(candidates=folders)
+                    JOB.log(f"Done: {len(folders)} candidate{'s' if len(folders) != 1 else ''} ready.")
+                _run_job(make, str(data.get("profile") or "weekly"), max(1, min(int(data.get("n") or 3), 8)))
+                return self._send(dict(started=True))
+            if path == "/api/wipe/build":
+                from . import wipe
+                if JOB.running:
+                    return self._send(dict(error="A build is already running."), 409)
+                full = wipe.card_path(str(data.get("p") or ""), want="spec.json")
+                if not full:
+                    return self._send(dict(error="That candidate was not found."), 404)
+                with open(full, encoding="utf-8") as f:
+                    sp = json.load(f)["spec"]
+                JOB.lines = []
+                _run_job(pipeline.run_build, sp, load_settings(), JOB)
+                return self._send(dict(started=True))
             if path == "/api/build":
                 if JOB.running:
                     return self._send(dict(error="A build is already running."), 409)

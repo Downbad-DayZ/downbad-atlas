@@ -3,7 +3,10 @@ import math
 import numpy as np
 from .noise import fbm, smoothstep, blur, slope_deg
 
-STYLES = ("island", "coastal", "inland")
+STYLES = ("island", "coastal", "inland", "archipelago", "peninsula", "twin", "bay")
+COASTS = ("smooth", "normal", "rugged", "fjords")
+MOUNTAINS = ("rolling", "spine", "edge", "massif", "scattered", "plateau", "lowland")
+BEACHES = ("narrow", "normal", "wide")
 
 
 def generate_heights(spec, log=print):
@@ -34,19 +37,77 @@ def generate_heights(spec, log=print):
     edge = square  # 0 centre .. 1 border
 
     shape = base * 0.72 + detail * 0.10 + ridge * base * (0.15 + 0.35 * rugged)
+    coast = t.get("coast", "normal")
+    wig = {"smooth": 0.22, "normal": 0.45, "rugged": 0.75, "fjords": 0.55}.get(coast, 0.45)
+    rng_ = np.random.default_rng(seed + 71)
+    ang = (seed * 2.399963) % (2 * np.pi)      # which way the land faces (the sea side, the bay, the channel...)
+    ca, sa = np.cos(ang), np.sin(ang)
     if style == "island":
-        fall = 0.55 * radial + 0.45 * square + (warp - 0.5) * 0.45
+        fall = 0.55 * radial + 0.45 * square + (warp - 0.5) * wig
         shape = shape - 0.95 * fall
         border = smoothstep(0.86, 0.985, edge)
+    elif style == "archipelago":
+        # four to seven islands of different sizes, with channels between them
+        k = int(rng_.integers(5, 8))
+        d = np.full_like(u, 9.0)
+        a0 = rng_.uniform(0, 2 * np.pi)
+        for i in range(k):
+            r = 0.26 if i == 0 else float(rng_.uniform(0.12, 0.22))
+            a_ = a0 + i * 2 * np.pi / max(k - 1, 1) + rng_.uniform(-0.4, 0.4)
+            reach = float(rng_.uniform(0.0, 0.12)) if i == 0 else float(rng_.uniform(0.56, 0.72))
+            cx_, cy_ = reach * np.cos(a_), reach * np.sin(a_)
+            d = np.minimum(d, np.hypot(u - cx_, v - cy_) / r)
+        fall = 0.75 * d + 0.25 * square + (warp - 0.5) * (wig + 0.35) + (detail - 0.5) * 0.25
+        shape = shape * 0.9 - 0.7 * fall
+        land = min(land, 0.36)
+        border = smoothstep(0.86, 0.985, edge)
+    elif style == "peninsula":
+        # land joined to the map edge on one side and reaching out into the sea
+        ax_, az_ = -ca, -sa
+        tpos = np.clip(-(u * ax_ + v * az_), -1.2, 0.55)          # along the peninsula, ending short of the far side
+        px_, pz_ = -ax_ * tpos, -az_ * tpos
+        across = np.hypot(u - px_, v - pz_)
+        fall = across * 1.6 + smoothstep(0.35, 0.75, -(u * ax_ + v * az_)) * 1.2 + (warp - 0.5) * (wig + 0.2)
+        shape = shape * 0.95 - 0.6 * fall
+        land = min(land, 0.42)
+        side = (u * ax_ + v * az_) * 0.5 + 0.5
+        border = smoothstep(0.86, 0.985, edge) * smoothstep(0.35, 0.65, 1.0 - side)
+    elif style == "twin":
+        # two islands either side of a channel that runs right across the map
+        fall = 0.55 * radial + 0.45 * square + (warp - 0.5) * wig
+        line = np.abs(u * -sa + v * ca + (warp - 0.5) * 0.25)
+        shape = shape - 0.95 * fall - 0.9 * (1.0 - smoothstep(0.03, 0.22, line))
+        border = smoothstep(0.86, 0.985, edge)
+    elif style == "bay":
+        # an island with a wide bay biting into one side: sheltered water and a long inner shore
+        fall = 0.55 * radial + 0.45 * square + (warp - 0.5) * wig
+        bx, bz = 0.62 * ca, 0.62 * sa
+        bite = 1.0 - smoothstep(0.18, 0.5, np.hypot(u - bx, v - bz) + (warp - 0.5) * 0.15)
+        shape = shape - 0.95 * fall - 1.1 * bite
+        border = smoothstep(0.86, 0.985, edge)
     elif style == "coastal":
-        ang = (seed * 2.399963) % (2 * np.pi)  # which side the sea is on
-        side = (u * np.cos(ang) + v * np.sin(ang)) * 0.5 + 0.5
-        shape = shape - 0.85 * side - (warp - 0.5) * 0.25
+        side = (u * ca + v * sa) * 0.5 + 0.5    # which side the sea is on
+        shape = shape - 0.85 * side - (warp - 0.5) * (wig * 0.55)
         border = smoothstep(0.9, 1.0, side) * smoothstep(0.8, 0.99, edge)
     else:  # inland
         border = np.zeros_like(shape)
         land = 1.0
 
+    if style != "inland":
+        thr0 = np.quantile(shape, 1.0 - land) if land < 0.999 else shape.min()
+        near = np.exp(-((shape - thr0) / 0.08) ** 2)          # only the land and sea close to the shoreline change
+        if coast == "smooth":
+            # long sweeping shores and bays: the shoreline is drawn from a blurred copy of the land
+            shape = shape * (1 - near) + blur(shape, max(2, n // 128), 2) * near
+        elif coast == "rugged":
+            # broken rocky shores, coves and offshore islets
+            shape = shape + (fbm(n, beta=1.3, seed=seed + 53) - 0.5) * 0.55 * near
+        elif coast == "fjords":
+            # long narrow inlets cut into the land from the sea, running a long way inland
+            fj = 1.0 - np.abs(fbm(n, beta=2.5, seed=seed + 61) * 2.0 - 1.0)
+            above = shape - thr0
+            reach = smoothstep(-0.05, 0.0, above) * (1.0 - smoothstep(0.15, 0.5, above))   # cut into the land only
+            shape = shape - (above + 0.08) * smoothstep(0.82, 0.93, fj) * reach
     if land >= 0.999:
         thr = shape.min() - 0.02
     else:
@@ -59,8 +120,12 @@ def generate_heights(spec, log=print):
     pn = np.clip(pos / top, 0, 1.2)
     curve = 1.25 + 0.9 * (1 - rugged)
     h_land = np.power(pn, curve) * relief
-    # gentle coastal shelf so beaches are walkable
-    h_land = h_land * (0.35 + 0.65 * smoothstep(0.0, 0.12, pn)) + pn * 6.0
+    mtn = t.get("mountains", "rolling")
+    if mtn != "rolling":
+        h_land = _mountains(h_land, pn, u, v, ca, sa, mtn, relief, rugged, seed, n)
+    # gentle coastal shelf so beaches are walkable; how far it reaches is the beach width
+    shelf = {"narrow": 0.06, "normal": 0.12, "wide": 0.22}.get(t.get("beaches", "normal"), 0.12)
+    h_land = h_land * (0.35 + 0.65 * smoothstep(0.0, shelf, pn)) + pn * 6.0
     neg = np.clip(-s, 0, None)
     h_sea = -np.power(np.clip(neg / max(neg.max(), 1e-6), 0, 1), 0.7) * 85.0 - neg * 12.0
     h = np.where(s > 0, h_land, h_sea).astype(np.float32)
@@ -86,6 +151,37 @@ def generate_heights(spec, log=print):
     log(f"Terrain: {n}x{n} cells at {cell:g} m, land {100 * float((h > 0).mean()):.0f}%, "
         f"highest point {h.max():.0f} m, deepest {h.min():.0f} m")
     return h
+
+
+def _mountains(h_land, pn, u, v, ca, sa, mtn, relief, rugged, seed, n):
+    """Where the high ground goes. rolling: wherever the noise puts it (the old way). spine: a ridge along the length
+    of the land. edge: a mountain range along one side, low country on the other. massif: one big group in the
+    middle. scattered: a handful of separate peaks. plateau: a high flat-topped table land with steep-ish sides.
+    lowland: low rolling country, nothing much above a third of the highest ground."""
+    rng = np.random.default_rng(seed + 83)
+    ridge = 1.0 - np.abs(fbm(n, beta=2.1, seed=seed + 91) * 2.0 - 1.0)
+    inland = smoothstep(0.02, 0.25, pn)            # the coast keeps its shape: mountains rise behind it
+    if mtn == "lowland":
+        return h_land * 0.33
+    if mtn == "plateau":
+        top = smoothstep(0.42, 0.62, pn + (ridge - 0.5) * 0.25)
+        return h_land * 0.35 + top * inland * relief * (0.45 + 0.2 * ridge)
+    if mtn == "spine":
+        d = np.abs(u * -sa + v * ca + (ridge - 0.5) * 0.18)
+        M = np.exp(-(d / 0.22) ** 2)
+    elif mtn == "edge":
+        side = u * ca + v * sa
+        M = smoothstep(0.05, 0.75, side + (ridge - 0.5) * 0.25)
+    elif mtn == "massif":
+        M = np.exp(-((u + (ridge - 0.5) * 0.25) ** 2 + (v + (ridge - 0.5) * 0.25) ** 2) / 0.1)
+    else:   # scattered
+        M = np.zeros_like(u)
+        for _ in range(int(rng.integers(5, 9))):
+            cx, cy = rng.uniform(-0.6, 0.6, 2)
+            r = rng.uniform(0.09, 0.17)
+            M = np.maximum(M, np.exp(-((u - cx) ** 2 + (v - cy) ** 2) / (r * r)) * rng.uniform(0.6, 1.0))
+    peaks = M * inland * relief * (0.6 + 0.5 * ridge) * (0.75 + 0.3 * rugged)
+    return h_land * (0.3 + 0.25 * (1.0 - M)) + peaks
 
 
 def max_slope_deg(t):
@@ -634,3 +730,64 @@ def apply_paint(h, spec, log=lambda s: None):
     # the ground under a highway is painted bare so no grass grows up through the road
     extra = [("cement", float(a), float(b), 7.0, -1) for q in lines for a, b in q[::2]]
     spec["paint"] = [m for m in (spec.get("paint") or ()) if not (len(m) > 4 and m[4] == -1)] + extra
+
+
+def fit_to_pieces(h, cell, pts, iters=10, max_deg=8.0, log=lambda s: None):
+    """Makes the ground under every copied piece exactly the ground that piece stood on in its own map.
+
+    pts is a list of (x, z, height) in world metres: for each piece, where it stands and how high the ground under it
+    was (moved to its new place). The land is fitted to all of them together, a few small corrections at a time, so
+    the squares under a street, a kerb or a doorstep end up at the heights its makers built for. The change is then
+    carried out into the land around, easing to nothing over a ramp of at most max_deg degrees, so no step is left at
+    the edge of what was fitted. Returns how far off the ground was before and after (share of pieces off by more
+    than 0.3 m)."""
+    from .noise import distance_cells
+    if not pts:
+        return 0.0, 0.0
+    n = h.shape[0]
+    P = np.asarray(pts, dtype=np.float64)
+    X, Z, want = P[:, 0], P[:, 1], P[:, 2]
+    u = np.clip(X / cell, 0, n - 1.001)
+    v = np.clip((n - 1) - Z / cell, 0, n - 1.001)
+    i0 = np.floor(u).astype(int)
+    j0 = np.floor(v).astype(int)
+    fu, fv = u - i0, v - j0
+    W = ((0, 0, (1 - fu) * (1 - fv)), (0, 1, fu * (1 - fv)), (1, 0, (1 - fu) * fv), (1, 1, fu * fv))
+    before = h.copy()
+    f = h.astype(np.float64)
+
+    def at(A):
+        return sum(A[j0 + dj, i0 + di] * w for dj, di, w in W)
+
+    err0 = float((np.abs(at(f) - want) > 0.3).mean())
+    den = np.zeros_like(f)
+    for dj, di, w in W:
+        np.add.at(den, (j0 + dj, i0 + di), w)
+    touched = den > 1e-6
+    for _ in range(iters):
+        e = want - at(f)
+        num = np.zeros_like(f)
+        for dj, di, w in W:
+            np.add.at(num, (j0 + dj, i0 + di), e * w)
+        f += np.where(touched, num / np.maximum(den, 1e-6), 0.0) * 0.9
+    err1 = float((np.abs(at(f) - want) > 0.3).mean())
+    # carry the change out into the untouched land around, a wider average each time, then ease it away
+    delta = np.where(touched, f - before, 0.0).astype(np.float32)
+    m = touched.astype(np.float32)
+    ext = delta.copy()
+    known = touched.copy()
+    for r in (1, 2, 4, 8, 16):
+        num, dn = blur(delta * m, r, 2), blur(m, r, 2)
+        new = (~known) & (dn > 0.01)
+        ext[new] = num[new] / dn[new]
+        known |= new
+    ext[~known] = 0.0
+    dist = distance_cells(touched, max_d=48).astype(np.float32)
+    reach = np.clip(np.abs(ext) / math.tan(math.radians(max_deg)) / cell, 3.0, 40.0)
+    fall = 1.0 - smoothstep(0.0, 1.0, dist / reach)
+    out = before + ext * fall
+    out = np.where((before > 1.0) & (out < 0.8) & ~touched, 0.8, out)   # never digs new sea beside a place
+    h[...] = np.where(touched, f, out).astype(h.dtype)
+    fit_to_pieces.touched = touched
+    log(f"Ground fitted under {len(P)} copied pieces: {100 * err0:.1f}% were off by more than 0.3 m, now {100 * err1:.1f}%.")
+    return err0, err1

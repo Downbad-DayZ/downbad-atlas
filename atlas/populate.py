@@ -1124,6 +1124,35 @@ def _draped(objs, m, x, z, yaw_deg, scale, above):
     return tuple(float(v) for v in np.concatenate([side, up, fwd, pos]))
 
 
+def piece_ground(loc, place):
+    """(x, z, height) for every piece of a copied place: where it will stand and the height of the ground it stood on
+    in its own map, moved to its new place. The land is fitted to these before anything is built."""
+    turn = math.radians(float((loc.get("place") or {}).get("turn", 0.0)))
+    c, s_ = math.cos(turn), math.sin(turn)
+    x0, z0 = loc["x"], loc["z"]
+    base = float(loc.get("height", 0.0))
+    floor = loc.get("_sea_floor")
+    out = []
+    for row in place["objects"]:
+        if len(row) < 9:
+            continue
+        mi, dx, dz, rel = row[0], row[1], row[2], float(row[5])
+        path = place["models"][mi]
+        if _left_out(path) or _NO_COPY.search(path) or _HANGS.search(path):
+            continue
+        if floor is not None and rel < floor:
+            rel = floor
+        x, z = x0 + dx * c + dz * s_, z0 - dx * s_ + dz * c
+        out.append((x, z, base + rel))
+        if _ROAD_PART.search(path):
+            # a road is level from kerb to kerb: the ground right across it takes the height under its middle
+            yw = math.radians(float(row[3]) + math.degrees(turn))
+            sx, sz = math.cos(yw), -math.sin(yw)
+            for k in (-3.5, -1.75, 1.75, 3.5):
+                out.append((x + sx * k, z + sz * k, base + rel))
+    return out
+
+
 def transplant(objs, cat, occ, loc, place, rng, log):
     """Rebuilds a place learned from a finished map, piece for piece, on the ground it was built on."""
     turn = float((loc.get("place") or {}).get("turn", 0.0))
@@ -1167,11 +1196,10 @@ def transplant(objs, cat, occ, loc, place, rng, log):
             if hug and (road or abs(above) < 1.5):
                 pending.append((0.0, 0, None, (m, x, z, yw, sc, 0.0 if road else above, w, d)))
                 continue
-            floor = loc.get("_sea_floor")
-            if floor is not None and float(rel) < floor:
-                gy = base + float(rel)             # it stood over water that is dry land here: keep it at its old height
-            else:
-                gy = float(objs.ground_true(x, z))
+            # Every piece goes back exactly where it stood relative to the rest of its place: the ground under it
+            # has already been fitted to the ground it had (terrain.fit_to_pieces), so nothing is guessed from the
+            # new land, and walls, steps and doorways line up with each other as their makers built them.
+            gy = base + float(rel)
             tall = (float(m["max"][1]) - float(m["min"][1])) * sc
             bottom, top = above - tall / 2.0, above + tall / 2.0      # a placed piece is held by the middle of its box
             pending.append((bottom, 1, (x, z, 0.5 * math.hypot(w, d) * sc, bottom + float(rel), top + float(rel), bool(_HANGS.search(path))),
@@ -1336,7 +1364,8 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
     for r in ([] if land_only else sorted(roads, key=lambda r: (-1 if r.get("tier") == "highway" else {"main": 0, "track": 2}.get(r["kind"], 1)))):
         kind = r.get("road") if r.get("road") and _pieces(cat, r["road"]) else {"main": "asf2", "track": "mud"}.get(r["kind"], "grav")
         for pts in (_clip_road(r["points"], copied_sites) if copied_sites else [[p for p in r["points"]]]):
-            laid = lay_road(objs, cat, occ, pts, kind, tag="road", cap_end=r["kind"] == "track")
+            # every piece tipped to the graded bed under it, short pieces so the road follows each rise and dip
+            laid = lay_road(objs, cat, occ, pts, kind, tag="road", cap_end=r["kind"] == "track", follow=True, max_len=13.5)
             if len(laid) >= 2:
                 laid_all.append(laid)
     # highways drawn by hand in Architect: one road type for all of them, laid with real road pieces
