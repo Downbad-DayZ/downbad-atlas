@@ -292,6 +292,8 @@ class Occupancy:
 
 STRAIGHTS = (("25", 25.0), ("12", 12.5), ("6", 6.25))
 ARCS = ((10, 100), (10, 75), (15, 75), (10, 50), (22, 50), (30, 25), (10, 25), (60, 10))
+# the gentle bends real DayZ roads are mostly made of: (angle, radius, the number in the model's name)
+GENTLE = ((0.5, 2000, "0 2000"), (1.0, 1000, "1 1000"), (7.5, 100, "7 100"))
 ROAD_WIDTH = {"asf1": 12.0, "asf2": 9.0, "asf3": 6.5, "city": 9.0, "grav": 6.0, "mud": 5.0}
 
 
@@ -318,6 +320,11 @@ def _pieces(cat, kind):
             out.append((m, length, 0.0, 0.0, length))
     for a, r in ARCS:
         m = cat.by_path.get(f"{base}{kind}_{a} {r}.p3d")
+        if m:
+            ar = math.radians(a)
+            out.append((m, r * ar, float(a), r * (1 - math.cos(ar)), r * math.sin(ar)))
+    for a, r, tag in GENTLE:
+        m = cat.by_path.get(f"{base}{kind}_{tag}.p3d")
         if m:
             ar = math.radians(a)
             out.append((m, r * ar, float(a), r * (1 - math.cos(ar)), r * math.sin(ar)))
@@ -421,6 +428,260 @@ def lay_road(objs, cat, occ, points, kind, tag="road", avoid_existing=True, stop
     for mx, mz in marks:
         occ.mark_disc(mx, mz, width / 2 + 0.5)
     return laid
+
+
+def _smooth_line(points, passes=4, window=5):
+    """A route on the 20 m planning grid, made into a line a road can follow: grid corners rounded off (Chaikin),
+    then a moving average. The two ends stay exactly where they were."""
+    P = np.asarray(points, dtype=np.float64)
+    if len(P) < 3:
+        return P
+    a, b = P[0].copy(), P[-1].copy()
+    for _ in range(passes):
+        Q = np.empty((2 * (len(P) - 1), 2))
+        Q[0::2] = 0.75 * P[:-1] + 0.25 * P[1:]
+        Q[1::2] = 0.25 * P[:-1] + 0.75 * P[1:]
+        P = np.vstack([a, Q, b])
+    R, _ = _resample(P, 4.0)
+    if len(R) > 2 * window + 2:
+        k = np.ones(window) / window
+        sm = np.stack([np.convolve(R[:, 0], k, mode="same"), np.convolve(R[:, 1], k, mode="same")], 1)
+        w = np.minimum(np.arange(len(R)), np.arange(len(R))[::-1])
+        f = np.clip(w / float(window), 0.0, 1.0)[:, None]
+        R = R * (1 - f) + sm * f
+    R[0], R[-1] = a, b
+    return R
+
+
+def _unhook(line):
+    """Takes the hooks out of a route. Where the route leaves an end, swings round and comes back past that same end
+    (the planner set off from a place's exit the wrong way), the loop is cut out and the end joins the route
+    directly where it passes closest."""
+    P = np.asarray(line, dtype=np.float64)
+    for _ in range(2):
+        if len(P) >= 6:
+            seg = np.hypot(*np.diff(P, axis=0).T)
+            along = np.concatenate([[0.0], np.cumsum(seg)])
+            d = np.hypot(P[:, 0] - P[0, 0], P[:, 1] - P[0, 1])
+            later = along > 80.0
+            if later.any():
+                j = int(np.argmin(np.where(later, d / np.maximum(along, 1.0), np.inf)))
+                if d[j] < 0.45 * along[j] and along[j] < 3000.0:
+                    P = np.vstack([P[:1], P[j:]])
+        P = P[::-1]
+    return [tuple(q) for q in P]
+
+
+def lay_route(objs, cat, occ, points, kind, start_heading=None, stop_on_road=True, cap_end=False, tag="road"):
+    """Lays real road pieces along a line, the way a road designer joins them: every piece starts exactly where the
+    last one ended, facing the same way, so there is never a gap or a kink between pieces. Each step looks two
+    pieces ahead and picks the one that keeps the road closest to the line and turning along with it, preferring
+    long pieces and the gentle bends real roads are made of. start_heading lines the first piece up with a street
+    it continues. With stop_on_road the road ends as soon as it runs onto a road already laid, overlapping its edge
+    the way junctions are built on DayZ maps. Returns the list of (x, z) points laid."""
+    from scipy.spatial import cKDTree
+    pieces = _pieces(cat, kind)
+    if not pieces:
+        return []
+    path, _ = _resample(points, 1.0)
+    if len(path) < 6:
+        return []
+    tang = np.gradient(path, axis=0)
+    hd = np.degrees(np.arctan2(tang[:, 0], tang[:, 1]))
+    hx, hz = np.convolve(np.sin(np.radians(hd)), np.ones(9) / 9, "same"), np.convolve(np.cos(np.radians(hd)), np.ones(9) / 9, "same")
+    heading = np.degrees(np.arctan2(hx, hz))
+    tree = cKDTree(path)
+    n = len(path)
+    # first place along the line where it runs onto a road already there (not counting the first stretch)
+    hit = n
+    if stop_on_road:
+        for i in range(20, n):
+            if occ.taken(path[i, 0], path[i, 1], 7.0):     # on, or running right alongside, a road already laid
+                hit = i
+                break
+    end_i = min(n - 1, hit + 3)
+    # every move: (model, length, side) and where it ends in the piece's own frame (x right, z ahead, turn)
+    moves = []
+    for model, length, turn, ex, ez in pieces:
+        for side in ((1,) if turn == 0 else (1, -1)):
+            moves.append((model, length, side, ex * side, ez, turn * side))
+    L = np.array([m[1] for m in moves])
+    MX = np.array([m[3] for m in moves])
+    MZ = np.array([m[4] for m in moves])
+    MT = np.array([m[5] for m in moves])
+    # two moves in a row, as one move from the start
+    tr = np.radians(MT)[:, None]
+    PX = MX[:, None] + MX[None, :] * np.cos(tr) + MZ[None, :] * np.sin(tr)
+    PZ = MZ[:, None] - MX[None, :] * np.sin(tr) + MZ[None, :] * np.cos(tr)
+    PT = MT[:, None] + MT[None, :]
+    PL = L[:, None] + L[None, :]
+    SHARP = np.where(np.abs(MT) >= 55, 6.0, np.where(np.abs(MT) >= 22, 1.5, 0.0))
+    x, z = float(path[0, 0]), float(path[0, 1])
+    th = float(start_heading) if start_heading is not None else float(heading[min(6, n - 1)])
+    i = 0
+    laid = [(x, z)]
+    marks = []
+    guard = 0
+    while guard < 4000:
+        guard += 1
+        left = end_i - i
+        if left < 4:
+            break
+        t = math.radians(th)
+        c_, s_ = math.cos(t), math.sin(t)
+        # world positions of every one- and two-move end
+        e1x, e1z = x + MX * c_ + MZ * s_, z - MX * s_ + MZ * c_
+        e2x, e2z = x + PX * c_ + PZ * s_, z - PX * s_ + PZ * c_
+        d1, k1 = tree.query(np.stack([e1x, e1z], 1))
+        d2, k2 = tree.query(np.stack([e2x.ravel(), e2z.ravel()], 1))
+        d2, k2 = d2.reshape(PX.shape), k2.reshape(PX.shape)
+        h1 = np.abs((heading[k1] - (th + MT) + 180) % 360 - 180)
+        h2 = np.abs((heading[k2] - (th + PT) + 180) % 360 - 180)
+        back1 = np.maximum(i - k1, 0)
+        cost = (d1[:, None] ** 2 + d2 ** 2) + 0.5 * (h1[:, None] ** 2 + h2 ** 2) / 25.0 + 5.0 * back1[:, None]
+        # a long piece is a straight board: over a hump or a dip one end of it stands off the ground. The ground
+        # under its middle is compared with a straight line between its ends; the more it bows, the dearer the piece.
+        g0 = float(objs.ground(x, z))
+        g1 = objs.ground(e1x, e1z)
+        gm = objs.ground((x + e1x) / 2.0, (z + e1z) / 2.0)
+        q1 = (x * 0.25 + e1x * 0.75, z * 0.25 + e1z * 0.75)
+        gq = objs.ground(q1[0], q1[1])
+        bow = np.maximum(np.abs(gm - (g0 + g1) / 2.0), np.abs(gq - (0.25 * g0 + 0.75 * g1)))
+        cost = cost / PL - 0.02 * PL                       # per metre, and longer runs a little better
+        cost = cost + (bow ** 2 * 40.0)[:, None]
+        cost = cost + SHARP[:, None]                     # tight bends only where the line really turns hard
+        # near the end, or the road it runs onto, only short pieces: the last one must not overshoot far
+        too_long = L > left + 4.0
+        cost[too_long, :] = np.inf
+        if not np.isfinite(cost).any():
+            short = int(np.argmin(L))
+            cost[short, :] = 0.0
+        a_, b_ = np.unravel_index(int(np.argmin(cost)), cost.shape)
+        model, length, side, mx, mz, mt = moves[a_]
+        nx, nz = float(e1x[a_]), float(e1z[a_])
+        nth = th + mt
+        if side == 1:
+            objs.add_sloped(model, x, z, th, nx, nz, tag=tag)
+        else:   # a piece bending the other way: laid backwards from its far end
+            objs.add_sloped(model, nx, nz, nth + 180.0, x, z, tag=tag)
+        steps = max(2, int(length / 2))
+        for k in range(steps + 1):
+            f = k / steps
+            marks.append((x + (nx - x) * f, z + (nz - z) * f))
+        x, z, th = nx, nz, nth
+        laid.append((x, z))
+        i = max(i + 1, int(k1[a_]))
+        if stop_on_road and hit < n and i >= hit - 1:
+            break           # on the road it joins: its edge is overlapped, which is how DayZ junctions are made
+    if cap_end and hit >= n and len(laid) > 1:
+        end = cat.by_path.get(f"dz\\structures\\roads\\parts\\{kind}_6konec.p3d")
+        if end is not None and float(objs.ground(x, z)) > 1.0:
+            objs.add(end, x, z, th, tag=tag)
+    width = Catalog.size(pieces[0][0])[0]
+    for mx_, mz_ in marks:
+        occ.mark_disc(mx_, mz_, width / 2 + 0.5)
+    return laid
+
+
+def _road_kind(path):
+    m = re.search(r"\\roads\\parts\\([a-z]+\d?)", path.lower())
+    return m.group(1) if m else None
+
+
+def open_road_ends(loc, place, cat):
+    """The ends of a copied place's own streets that lead out of it: (x, z, heading pointing out, road kind).
+    An end is open when no other road piece of the place starts or finishes there."""
+    turn = float((loc.get("place") or {}).get("turn", 0.0))
+    t = math.radians(turn)
+    c, s_ = math.cos(t), math.sin(t)
+    ends = []
+    for row in place["objects"]:
+        path = place["models"][row[0]]
+        if not _ROAD_PART.search(path):
+            continue
+        m = cat.by_path.get(path)
+        if m is None:
+            continue
+        name = path.lower().rsplit("\\", 1)[-1]
+        if not re.match(r"[a-z]+\d?_(6|12|25)(konec)?\.p3d$", name):
+            continue                                         # straights and end pieces: their ends are known exactly
+        x = loc["x"] + row[1] * c + row[2] * s_
+        z = loc["z"] - row[1] * s_ + row[2] * c
+        yw = math.radians(float(row[3]) + turn)
+        half = Catalog.size(m)[2] / 2.0
+        fx, fz = math.sin(yw), math.cos(yw)
+        for sgn in (1, -1):
+            ends.append((x + fx * half * sgn, z + fz * half * sgn, math.degrees(math.atan2(fx * sgn, fz * sgn)), _road_kind(path), "konec" in name))
+    out = []
+    P = np.array([(e[0], e[1]) for e in ends]) if ends else np.zeros((0, 2))
+    for k, e in enumerate(ends):
+        if e[4]:
+            continue                                         # the faded end of a konec piece is a dead end on purpose
+        d = np.hypot(P[:, 0] - e[0], P[:, 1] - e[1])
+        d[k] = 1e9
+        if d.min() > 1.2:
+            out.append(e[:4])
+    return out
+
+
+def bed_under_roads(objs, first, keep_sites, log=lambda s: None):
+    """Shapes the land to the road pieces just laid (objs.mats[first:]), the way a road bed is cut and filled: the
+    ground under every piece is set just under the piece's own surface, from kerb to kerb and along its whole
+    length, then eased back into the land beside it over a few metres. A road can then never float over a dip or
+    sink into a hump, and its edges meet the ground. The ground of copied places (keep_sites) is left alone."""
+    from .noise import blur
+    h = objs.h
+    n, cell = objs.n, objs.cell
+    num = np.zeros(h.shape, np.float64)
+    den = np.zeros(h.shape, np.float64)
+    for k in range(first, len(objs.mats)):
+        if objs.tags[k] != "road":
+            continue
+        m = np.asarray(objs.mats[k], dtype=np.float64)
+        side, up, fwd, pos = m[0:3], m[3:6], m[6:9], m[9:12]
+        mdl = objs.names[k]
+        sx = float(np.linalg.norm(side)) and 1.0
+        L = float(np.linalg.norm(fwd))
+        size = _SIZE.get(mdl)
+        if size is None:
+            continue
+        w, ln = size
+        us = np.arange(-w / 2 - 1.0, w / 2 + 1.01, min(2.0, cell / 2))
+        vs = np.arange(-ln / 2, ln / 2 + 0.01, min(2.0, cell / 2))
+        uu, vv = np.meshgrid(us, vs)
+        P = pos[None, None, :] + uu[..., None] * side + vv[..., None] * fwd
+        X, Y, Z = P[..., 0].ravel(), P[..., 1].ravel(), P[..., 2].ravel()
+        i = np.clip(np.round(X / cell).astype(int), 0, n - 1)
+        j = np.clip(np.round((n - 1) - Z / cell).astype(int), 0, n - 1)
+        np.add.at(num, (j, i), Y - 0.06)
+        np.add.at(den, (j, i), 1.0)
+    under = den > 0
+    if not under.any():
+        return 0
+    keep = np.zeros(h.shape, bool)
+    yy, xx = np.mgrid[0:n, 0:n]
+    for sx_, sz_, sr in keep_sites:
+        i0, j0 = sx_ / cell, (n - 1) - sz_ / cell
+        r = sr * 0.95 / cell
+        y0, y1, x0, x1 = max(0, int(j0 - r)), min(n, int(j0 + r) + 1), max(0, int(i0 - r)), min(n, int(i0 + r) + 1)
+        if y0 < y1 and x0 < x1:
+            keep[y0:y1, x0:x1] |= (yy[y0:y1, x0:x1] - j0) ** 2 + (xx[y0:y1, x0:x1] - i0) ** 2 <= r * r
+    under &= ~keep
+    target = np.where(under, num / np.maximum(den, 1), 0.0)
+    delta = np.where(under, target - h, 0.0).astype(np.float32)
+    m_ = under.astype(np.float32)
+    ring = max(1, int(round(6.0 / cell)))
+    spread = blur(delta, ring, 2) / np.maximum(blur(m_, ring, 2), 1e-6)
+    wgt = np.clip(blur(m_, ring, 2) * 2.0, 0.0, 1.0)
+    out = np.where(under, target, h + spread * wgt)
+    out = np.where(keep, h, out)
+    moved = float(np.abs(out - h)[under].mean())
+    h[...] = out.astype(h.dtype)
+    log(f"Roads: the land under {int(under.sum()):,} squares of road shaped to the road surface (on average {moved:.2f} m).")
+    return int(under.sum())
+
+
+_SIZE = {}
 
 
 # ---------------------------------------------------------------- forests
@@ -1317,7 +1578,7 @@ def _clip_road(points, sites):
     """Drops the parts of a connecting road that would run through a copied place, which has its own streets."""
     runs, cur = [], []
     for px, pz in points:
-        inside = any((px - sx) ** 2 + (pz - sz) ** 2 < (sr * 0.6) ** 2 for sx, sz, sr in sites)
+        inside = any((px - sx) ** 2 + (pz - sz) ** 2 < (sr * 0.9) ** 2 for sx, sz, sr in sites)
         if inside:
             if len(cur) >= 2:
                 runs.append(cur)
@@ -1366,13 +1627,88 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
     n_pre = objs.count()
     laid_all = []
     land_only = bool(spec.get("land_only"))
+    # Where a road reaches a copied place it carries on from the open end of one of that place's own streets:
+    # same road type, same line, no gap. Everywhere else it is laid piece after piece along a smoothed line.
+    ends_of = {l["id"]: open_road_ends(l, copies[l["id"]], cat) for l in locs if l["id"] in copies}
+    copied_locs = [l for l in locs if l["id"] in copies]
+
+    def street_end(line):
+        """The open street end this end of the line should carry on from: close to it, and pointing the way the
+        road goes on from there (a street pointing back into the place would make the road loop round)."""
+        pt = line[0]
+        far = next((q for q in line if math.hypot(q[0] - pt[0], q[1] - pt[1]) > 70.0), line[-1])
+        best = None
+        for l in copied_locs:
+            if math.hypot(pt[0] - l["x"], pt[1] - l["z"]) > float(l["radius"]) * 1.3 + 40.0:
+                continue
+            for e in ends_of.get(l["id"]) or []:
+                # only the streets that leave the place: near one of its road exits and pointing outwards
+                if l.get("exits") and min(math.hypot(e[0] - q[0], e[1] - q[1]) for q in l["exits"]) > 30.0:
+                    continue
+                ox, oz = e[0] - l["x"], e[1] - l["z"]
+                if (ox * math.sin(math.radians(e[2])) + oz * math.cos(math.radians(e[2]))) < 0.3 * math.hypot(ox, oz):
+                    continue
+                d = math.hypot(e[0] - pt[0], e[1] - pt[1])
+                go = math.degrees(math.atan2(far[0] - e[0], far[1] - e[1]))
+                turn = abs((go - e[2] + 180) % 360 - 180)
+                if d < 45.0 and turn < 60.0:
+                    score = d + turn * 0.8
+                    if best is None or score < best[0]:
+                        best = (score, e)
+        return best[1] if best else None
+
+    def lead_in(e, line):
+        """The line from a street end: straight out along the street for 18 m, then on to the rest of the route."""
+        ex, ez, hh = e[0], e[1], math.radians(e[2])
+        out = [(ex, ez), (ex + math.sin(hh) * 18.0, ez + math.cos(hh) * 18.0)]
+        rest = [p for p in line if math.hypot(p[0] - ex, p[1] - ez) > 45.0]
+        return out + [tuple(p) for p in rest]
+
+    joins = 0
     for r in ([] if land_only else sorted(roads, key=lambda r: (-1 if r.get("tier") == "highway" else {"main": 0, "track": 2}.get(r["kind"], 1)))):
         kind = r.get("road") if r.get("road") and _pieces(cat, r["road"]) else {"main": "asf2", "track": "mud"}.get(r["kind"], "grav")
         for pts in (_clip_road(r["points"], copied_sites) if copied_sites else [[p for p in r["points"]]]):
-            # every piece tipped to the graded bed under it, short pieces so the road follows each rise and dip
-            laid = lay_road(objs, cat, occ, pts, kind, tag="road", cap_end=r["kind"] == "track", follow=True, max_len=13.5)
+            if len(pts) < 2:
+                continue
+            line = [tuple(p) for p in _smooth_line(pts)]
+            ea, eb = street_end(line), street_end(line[::-1])
+            # an end that reaches into a copied place without meeting one of its streets stops at the place's edge:
+            # a road from outside never runs in among a place's own streets
+            def outside(q):
+                return all(math.hypot(q[0] - l["x"], q[1] - l["z"]) > float(l["radius"]) * 1.0 for l in copied_locs)
+            if not ea:
+                while len(line) > 2 and not outside(line[0]):
+                    line = line[1:]
+            if not eb:
+                while len(line) > 2 and not outside(line[-1]):
+                    line = line[:-1]
+            if len(line) < 3:
+                continue
+            line = _unhook(line)
+            if len(line) < 3:
+                continue
+            if eb and not ea:
+                line, ea, eb = line[::-1], eb, None
+            k = kind
+            if ea and ea[3] and _pieces(cat, ea[3]):
+                k = ea[3]                  # the road keeps the type of the street it continues
+            if ea:
+                joins += 1
+                laid = lay_route(objs, cat, occ, lead_in(ea, line), k, start_heading=ea[2], stop_on_road=True,
+                                 cap_end=r["kind"] == "track")
+            else:
+                laid = lay_route(objs, cat, occ, line, k, stop_on_road=True, cap_end=r["kind"] == "track")
             if len(laid) >= 2:
                 laid_all.append(laid)
+    if joins:
+        log(f"Roads: {joins} road ends carried on from the ends of copied streets.")
+    if not land_only:
+        for k_ in range(n_pre, len(objs.mats)):
+            m_ = cat.by_path.get(objs.names[k_])
+            if m_ is not None and objs.names[k_] not in _SIZE:
+                sx_, _, sz_ = Catalog.size(m_)
+                _SIZE[objs.names[k_]] = (sx_, sz_)
+        bed_under_roads(objs, n_pre, copied_sites, log)
     # highways drawn by hand in Architect: one road type for all of them, laid with real road pieces
     hw = spec.get("_highways") or []
     if hw:

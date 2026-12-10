@@ -261,6 +261,10 @@ def make_world(spec, log=print):
     own = _places.as_sites(spec, h.shape[0])
     spec["_own_sites"] = own
     rds = roads.build_roads(h, locs + own, spec["size_m"], log)      # the road network reaches your builds too
+    from .populate import _smooth_line
+    for r_ in rds:   # the line the pieces will follow is the line the road bed is graded along
+        if len(r_["points"]) >= 3:
+            r_["points"] = [[round(float(x_), 1), round(float(z_), 1)] for x_, z_ in _smooth_line(r_["points"])]
     grade_roads(h, spec, locs, rds, log)
     _sculpted(h, spec, log)
     return h, locs, rds
