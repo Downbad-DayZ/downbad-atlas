@@ -222,6 +222,9 @@ def run_harvest(extra, settings, job):
 
 def places_summary():
     out = {}
+    pipeline.real_places()
+    if pipeline._PLACES.get("stale"):
+        return {"OUT OF DATE: press Learn places from maps again (older Atlas read many models wrong)": 1}
     for p in pipeline.real_places():
         k = p["kind"] if "ground" in p else "OUT OF DATE: press Learn again"
         out[k] = out.get(k, 0) + 1

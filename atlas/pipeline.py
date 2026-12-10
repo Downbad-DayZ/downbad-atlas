@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.12.0"
+VERSION = "1.12.1"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
@@ -89,7 +89,11 @@ def real_places():
     if _PLACES["mtime"] != mt:
         try:
             with open(path) as f:
-                _PLACES["data"] = json.load(f).get("places", [])
+                d_ = json.load(f)
+            from .harvest import PLACES_FORMAT
+            # places learned by Atlas before 1.12.1 gave many pieces the wrong model: they are not used at all
+            _PLACES["stale"] = int(d_.get("format") or 0) < PLACES_FORMAT
+            _PLACES["data"] = [] if _PLACES["stale"] else d_.get("places", [])
         except (OSError, ValueError):
             _PLACES["data"] = []
         _PLACES["mtime"] = mt

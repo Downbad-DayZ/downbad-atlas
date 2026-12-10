@@ -47,6 +47,8 @@ def _valid_at(f):
     return np.nan_to_num(ok, nan=False).astype(bool)
 
 
+PLACES_FORMAT = 5     # 5: model numbers read from the right place (see read_world)
+
 _LAND = {}      # world file -> (heights, metres per cell), filled by read_world
 
 
@@ -174,6 +176,18 @@ def read_world(path, log=print, progress=lambda f: None):
         if best is None or score > best[0]:
             best = (score, off, share)
     _, off, share = best
+    # The model number sits just before the matrix (-4). Four bytes after the end of the matrix (+56) holds the
+    # NEXT object's model number, which reads just as cleanly and used to be picked instead: every object then got
+    # the model of the one stored after it (a house turned into a ruin, a straight road into a bend). The places
+    # learned that way were wrong for 30 to 50 percent of their pieces. The offset nearest the matrix wins.
+    for pref in (-4, -8, 48, 52):
+        p = pos + pref
+        p = p[(p >= 0) & (p + 4 <= size)]
+        ids = np.frombuffer(buf, dtype=np.uint8).reshape(-1)[(p[:, None] + np.arange(4)[None, :]).ravel()].reshape(-1, 4)
+        ids = ids.view("<i4").ravel()
+        if len(ids) and float(((ids >= 0) & (ids < len(models))).mean()) >= 0.95:
+            off, share = pref, float(((ids >= 0) & (ids < len(models))).mean())
+            break
     if share < 0.9:
         raise RuntimeError(f"Object records were found but their model numbers could not be read (best match {share:.0%}).")
     raw = np.frombuffer(buf, dtype=np.uint8)
@@ -404,8 +418,10 @@ def harvest(paths, lib_dir, library, log=print, progress=lambda f: None):
     places = []
     if os.path.isfile(out_path):
         try:
-            places = json.load(open(out_path))["places"]
-        except (OSError, ValueError, KeyError):
+            old = json.load(open(out_path))
+            # places learned before format 5 have many wrong models: none of them are kept
+            places = old["places"] if int(old.get("format") or 0) >= PLACES_FORMAT else []
+        except (OSError, ValueError, KeyError, TypeError):
             places = []
     report = []
     for n, path in enumerate(paths):
@@ -429,7 +445,7 @@ def harvest(paths, lib_dir, library, log=print, progress=lambda f: None):
         report.append(f"  x range {objs[:, 1].min():.0f}..{objs[:, 1].max():.0f}, z range {objs[:, 3].min():.0f}..{objs[:, 3].max():.0f}")
     os.makedirs(lib_dir, exist_ok=True)
     with open(out_path, "w") as f:
-        json.dump(dict(format=4, places=places), f, separators=(",", ":"))
+        json.dump(dict(format=PLACES_FORMAT, places=places), f, separators=(",", ":"))
     with open(os.path.join(lib_dir, "real_places_report.txt"), "w") as f:
         f.write("\n".join(report) + "\n")
         for p in sorted(places, key=lambda p: (p["map"], -p["buildings"])):
@@ -498,13 +514,15 @@ def import_edit(path, lib_dir, library, log=print):
     places = []
     if os.path.isfile(out_path):
         try:
-            places = json.load(open(out_path))["places"]
-        except (OSError, ValueError, KeyError):
+            old = json.load(open(out_path))
+            # places learned before format 5 have many wrong models: none of them are kept
+            places = old["places"] if int(old.get("format") or 0) >= PLACES_FORMAT else []
+        except (OSError, ValueError, KeyError, TypeError):
             places = []
     places = [p for p in places if p["map"] != name] + got
     os.makedirs(lib_dir, exist_ok=True)
     with open(out_path, "w") as f:
-        json.dump(dict(format=4, places=places), f, separators=(",", ":"))
+        json.dump(dict(format=PLACES_FORMAT, places=places), f, separators=(",", ":"))
     log(f"{os.path.basename(path)}: {len(objs):,} objects read, saved as " + ", ".join(f"{g['kind']} ({len(g['objects'])} objects)" for g in got))
     if unknown:
         top = sorted(unknown.items(), key=lambda kv: -kv[1])[:8]
