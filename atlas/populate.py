@@ -479,7 +479,6 @@ def lay_route(objs, cat, occ, points, kind, start_heading=None, stop_on_road=Tru
     long pieces and the gentle bends real roads are made of. start_heading lines the first piece up with a street
     it continues. With stop_on_road the road ends as soon as it runs onto a road already laid, overlapping its edge
     the way junctions are built on DayZ maps. Returns the list of (x, z) points laid."""
-    from scipy.spatial import cKDTree
     pieces = _pieces(cat, kind)
     if not pieces:
         return []
@@ -490,7 +489,14 @@ def lay_route(objs, cat, occ, points, kind, start_heading=None, stop_on_road=Tru
     hd = np.degrees(np.arctan2(tang[:, 0], tang[:, 1]))
     hx, hz = np.convolve(np.sin(np.radians(hd)), np.ones(9) / 9, "same"), np.convolve(np.cos(np.radians(hd)), np.ones(9) / 9, "same")
     heading = np.degrees(np.arctan2(hx, hz))
-    tree = cKDTree(path)
+    def near(Q, i0):
+        """Nearest point of the line to each of Q, looked for along the stretch of line just ahead (and a little
+        behind) of where the road has got to: everything a piece or two can reach."""
+        lo, hi = max(0, i0 - 30), min(len(path), i0 + 90)
+        W = path[lo:hi]
+        D = np.hypot(Q[:, None, 0] - W[None, :, 0], Q[:, None, 1] - W[None, :, 1])
+        k = np.argmin(D, axis=1)
+        return D[np.arange(len(Q)), k], k + lo
     n = len(path)
     # first place along the line where it runs onto a road already there (not counting the first stretch)
     hit = n
@@ -532,8 +538,8 @@ def lay_route(objs, cat, occ, points, kind, start_heading=None, stop_on_road=Tru
         # world positions of every one- and two-move end
         e1x, e1z = x + MX * c_ + MZ * s_, z - MX * s_ + MZ * c_
         e2x, e2z = x + PX * c_ + PZ * s_, z - PX * s_ + PZ * c_
-        d1, k1 = tree.query(np.stack([e1x, e1z], 1))
-        d2, k2 = tree.query(np.stack([e2x.ravel(), e2z.ravel()], 1))
+        d1, k1 = near(np.stack([e1x, e1z], 1), i)
+        d2, k2 = near(np.stack([e2x.ravel(), e2z.ravel()], 1), i)
         d2, k2 = d2.reshape(PX.shape), k2.reshape(PX.shape)
         h1 = np.abs((heading[k1] - (th + MT) + 180) % 360 - 180)
         h2 = np.abs((heading[k2] - (th + PT) + 180) % 360 - 180)

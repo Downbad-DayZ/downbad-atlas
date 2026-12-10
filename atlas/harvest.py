@@ -557,7 +557,7 @@ def find_scatter(models, objs, library, map_name, places, land=None, cap=1500, l
     edge of a field, a tent in the woods, a wreck by the road. Each is kept as a small group (the thing itself and
     the fences, junk and props right around it, up to 45 m across) together with where it stood: by a road, in the
     forest, at a forest's edge or out in the open, and which way the road was. Returns (groups, land km2)."""
-    from scipy.spatial import cKDTree
+    from .nearest import Points as cKDTree
     size = {m["p"]: (m["max"][0] - m["min"][0], m["max"][2] - m["min"][2]) for m in library.get("models", []) if "min" in m}
     mi_all = objs[:, 0].astype(int)
     paths = models
@@ -574,10 +574,8 @@ def find_scatter(models, objs, library, map_name, places, land=None, cap=1500, l
     # nothing inside the places already learned
     if places:
         pc = np.array([(p["x"], p["z"], p["radius"] * 1.1) for p in places])
-        if len(pc):
-            near, _ = cKDTree(pc[:, :2]).query(XZ, k=1)
-            idx = cKDTree(pc[:, :2]).query(XZ, k=1)[1]
-            cand &= near > pc[idx, 2]
+        for px_, pz_, pr_ in pc:
+            cand &= np.hypot(XZ[:, 0] - px_, XZ[:, 1] - pz_) > pr_
     if land is not None:
         g_all = ground_at(land[0], land[1], objs[:, 1], objs[:, 3])
     else:
