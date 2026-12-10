@@ -14,7 +14,6 @@ Command line (from the Atlas folder):
     python -m atlas.wipe build <candidate folder>     builds the winner (needs DayZ Tools, as a normal build does)
 """
 import json
-import math
 import os
 import re
 import sys
@@ -254,7 +253,10 @@ def card(world, rep, profile, out_path, px=1100):
         if l.get("place"):
             kinds[l["type"]] = kinds.get(l["type"], 0) + 1
     order = ("city", "town", "village", "airfield", "military_base", "military_fob", "port", "industrial", "castle", "camp")
-    line2 = ", ".join(f"{kinds[k]} {k.replace('_', ' ')}{'s' if kinds[k] > 1 and not k.endswith('s') else ''}" for k in order if k in kinds)
+    words = dict(city=("city", "cities"), town=("town", "towns"), village=("village", "villages"), airfield=("airfield", "airfields"),
+                 military_base=("military base", "military bases"), military_fob=("military outpost", "military outposts"),
+                 port=("port", "ports"), industrial=("industrial site", "industrial sites"), castle=("castle", "castles"), camp=("camp", "camps"))
+    line2 = ", ".join(f"{kinds[k]} {words[k][kinds[k] > 1]}" for k in order if k in kinds)
     d.text((24, 74), line1, fill=(200, 205, 210), font=small)
     d.text((24, 106), line2, fill=(160, 170, 180), font=small)
     out.save(out_path)
