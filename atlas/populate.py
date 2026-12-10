@@ -1124,7 +1124,7 @@ def _draped(objs, m, x, z, yaw_deg, scale, above):
     return tuple(float(v) for v in np.concatenate([side, up, fwd, pos]))
 
 
-def piece_ground(loc, place):
+def piece_ground(loc, place, width=None):
     """(x, z, height) for every piece of a copied place: where it will stand and the height of the ground it stood on
     in its own map, moved to its new place. The land is fitted to these before anything is built."""
     turn = math.radians(float((loc.get("place") or {}).get("turn", 0.0)))
@@ -1145,11 +1145,14 @@ def piece_ground(loc, place):
         x, z = x0 + dx * c + dz * s_, z0 - dx * s_ + dz * c
         out.append((x, z, base + rel))
         if _ROAD_PART.search(path):
-            # a road is level from kerb to kerb: the ground right across it takes the height under its middle
-            yw = math.radians(float(row[3]) + math.degrees(turn))
-            sx, sz = math.cos(yw), -math.sin(yw)
-            for k in (-3.5, -1.75, 1.75, 3.5):
-                out.append((x + sx * k, z + sz * k, base + rel))
+            # a road is level from kerb to kerb: the ground right across it takes the height under its middle.
+            # Only across the road itself (its own width): further out is the pavement, which stands higher.
+            half = 0.4 * float(width(path)) if width else 2.5
+            if half > 0.5:
+                yw = math.radians(float(row[3]) + math.degrees(turn))
+                sx, sz = math.cos(yw), -math.sin(yw)
+                for k in (-half, -half / 2, half / 2, half):
+                    out.append((x + sx * k, z + sz * k, base + rel))
     return out
 
 
@@ -1192,9 +1195,11 @@ def transplant(objs, cat, occ, loc, place, rng, log):
                 wet += 1
                 continue
             road = bool(_ROAD_PART.search(path))
-            hug = road or _leans_by_itself(path)
-            if hug and (road or abs(above) < 1.5):
-                pending.append((0.0, 0, None, (m, x, z, yw, sc, 0.0 if road else above, w, d)))
+            if road:
+                # only the paper-thin road pieces are laid along the land. Fences, walls, kerbs and pavement go
+                # back exactly as their own map had them (level, at the same height over the same ground): tipping
+                # them to the slope leaned fences sideways and lifted pavement off the ground.
+                pending.append((0.0, 0, None, (m, x, z, yw, sc, 0.0, w, d)))
                 continue
             # Every piece goes back exactly where it stood relative to the rest of its place: the ground under it
             # has already been fitted to the ground it had (terrain.fit_to_pieces), so nothing is guessed from the

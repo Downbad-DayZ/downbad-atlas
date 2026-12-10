@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.12.1"
+VERSION = "1.12.2"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
@@ -174,12 +174,18 @@ def fit_copied_ground(h, spec, locs, log=print):
     """Fits the land under every copied place to the ground each of its pieces stood on, all places at once."""
     from . import populate as _pop
     by_key = {(p["map"], p["x"], p["z"]): p for p in real_places()}
+    from . import assets as _assets
+    try:
+        sizes = {m["p"].lower(): float(m["max"][0]) - float(m["min"][0]) for m in _assets.load(_dirs.DATA_DIR).get("models", []) if "min" in m}
+    except Exception:
+        sizes = {}
+    width = lambda path: sizes.get(str(path).lower(), 6.0)
     pts = []
     for l in locs:
         pl = l.get("place")
         place = by_key.get((pl.get("map"), pl.get("x"), pl.get("z"))) if pl else None
         if place is not None and l.get("_core") is not None:
-            pts += _pop.piece_ground(l, place)
+            pts += _pop.piece_ground(l, place, width)
     return terrain.fit_to_pieces(h, spec["size_m"] / h.shape[0], pts, log=log)
 
 
