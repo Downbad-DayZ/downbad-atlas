@@ -684,6 +684,101 @@ def bed_under_roads(objs, first, keep_sites, log=lambda s: None):
 _SIZE = {}
 
 
+_SCATTER_NO = re.compile(r"boat|boathouse|pier|dambog|lamp_|lamp\\|power_|crashbarrier|bridge|stadium|roadblock|"
+                         r"hedgehog|\\rail|runway|helipad", re.I)
+
+
+def place_scatter(objs, cat, occ, forest_mask, locs, spec, rng, log, scatter):
+    """Sets the little things learned from finished maps out across the new one: lone houses and sheds by the
+    roads, deer stands and feed shacks at the edges of the woods and in the fields, tents and huts in the forest.
+    About as many to the square kilometre as the maps they came from had, each in the same kind of spot it stood in
+    there, upright, with the props around it, keeping clear of places, roads and water."""
+    from . import edits as _ed
+    groups = []
+    km2 = 0.0
+    for mp in (scatter or {}).values():
+        g_ = [g for g in mp.get("groups") or [] if not any(_SCATTER_NO.search(p) for p in g["models"])
+              and all(cat.by_path.get(p) is not None for p in g["models"])]
+        if mp.get("km2"):
+            km2 += float(mp["km2"])
+            groups += g_
+    if not groups or km2 <= 0:
+        return 0
+    size_m = objs.size_m
+    land = objs.h > 1.5
+    land_km2 = float(land.sum()) * objs.cell ** 2 / 1e6
+    weight = sum(float(g.get("weight", 1.0)) for g in groups)
+    want = int(weight / km2 * land_km2 * float(spec.get("scatter_share", 0.8)))
+    by_ctx = {}
+    for g in groups:
+        by_ctx.setdefault(g["ctx"], []).append(g)
+    S = forest_mask.shape[0]
+    mpp = size_m / S
+
+    def fm(x, z):
+        return forest_mask[int(np.clip((size_m - z) / mpp, 0, S - 1)), int(np.clip(x / mpp, 0, S - 1))] > 0
+
+    def forest_share(x, z, r):
+        a = np.linspace(0, 2 * np.pi, 12, endpoint=False)
+        return float(np.mean([fm(x + r * math.cos(t), z + r * math.sin(t)) for t in a]))
+
+    places = [(l["x"], l["z"], float(l.get("radius") or 100.0)) for l in locs]
+    road_ix = [k for k, t in enumerate(objs.tags) if t == "road"]
+    made = 0
+    counts = {}
+    tries = 0
+    order = list(rng.permutation(len(groups)))
+    gi = 0
+    while made < want and tries < want * 40:
+        tries += 1
+        g = groups[order[gi % len(order)]]
+        gi += 1
+        r = float(g["r"])
+        if g["ctx"] == "road" and road_ix:
+            k = road_ix[int(rng.integers(len(road_ix)))]
+            m = objs.mats[k]
+            fx, fz = m[6], m[8]
+            n_ = math.hypot(fx, fz) or 1.0
+            side = 1 if rng.random() < 0.5 else -1
+            off = r + float(rng.uniform(7.0, 15.0))
+            x, z = m[9] + (fz / n_) * off * side, m[11] - (fx / n_) * off * side
+            to_road = math.degrees(math.atan2(m[9] - x, m[11] - z))
+            turn = to_road - float(g.get("road", 0.0))       # turned so it faces the road the way it did at home
+        else:
+            x, z = float(rng.uniform(60, size_m - 60)), float(rng.uniform(60, size_m - 60))
+            share = forest_share(x, z, 30.0)
+            here = fm(x, z)
+            ctx = "forest" if here and share > 0.7 else "edge" if (not here and share >= 0.25) else "open" if share == 0 and not here else None
+            if ctx != g["ctx"]:
+                continue
+            turn = float(rng.uniform(0, 360))
+        if not (r + 20 < x < size_m - r - 20 and r + 20 < z < size_m - r - 20):
+            continue
+        ring = [(x + r * math.cos(t), z + r * math.sin(t)) for t in np.linspace(0, 2 * np.pi, 8, endpoint=False)] + [(x, z)]
+        gs = [float(objs.ground(a, b)) for a, b in ring]
+        if min(gs) < 1.5 or max(gs) - min(gs) > 3.0:
+            continue                                         # water, shore or a slope too steep for it
+        if any(math.hypot(x - px, z - pz) < pr * 1.15 + r for px, pz, pr in places):
+            continue
+        if occ.taken(x, z, r):
+            continue
+        t = math.radians(turn)
+        c, s_ = math.cos(t), math.sin(t)
+        for row in g["rows"]:
+            mdl = cat.by_path.get(g["models"][row[0]])
+            ox, oz = x + row[1] * c + row[2] * s_, z - row[1] * s_ + row[2] * c
+            y = float(objs.ground_true(ox, oz)) + float(row[5])
+            objs.mats.append(_ed.matrix([ox, y, oz], [float(row[3]) + turn, float(row[6]), float(row[7])], float(row[4])))
+            objs.names.append(mdl["p"])
+            objs.tags.append("scatter")
+        occ.mark_disc(x, z, r)
+        made += 1
+        counts[g["ctx"]] = counts.get(g["ctx"], 0) + 1
+    words = dict(road="by the roads", edge="at the edges of woods", forest="in the forest", open="out in the fields")
+    log(f"Little things across the map: {made} set out (" + ", ".join(f"{v} {words.get(k, k)}" for k, v in counts.items()) + ").")
+    return made
+
+
 # ---------------------------------------------------------------- forests
 
 def _blend(vanilla, mod, share):
@@ -1837,6 +1932,10 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
         summary.append((loc, made))
         log(f"  {loc['name']}: {made} objects" + (f" ({loc['_theme']} theme)" if loc.get("_theme") else ""))
     progress(0.5)
+
+    # the little things between the places, before the forests so trees keep clear of them
+    if not land_only and (library.get("_scatter") or {}) and spec.get("scatter", True) is not False:
+        place_scatter(objs, cat, occ, forest_mask, locs, spec, rng, log, library.get("_scatter"))
 
     # 3. forests last, so trees keep clear of roads and buildings
     all_trees, all_bushes = [], []

@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.12.2"
+VERSION = "1.13.0"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
@@ -98,6 +98,28 @@ def real_places():
             _PLACES["data"] = []
         _PLACES["mtime"] = mt
     return _PLACES["data"]
+
+
+_SCATTER = dict(mtime=None, data={})
+
+
+def scatter_lib():
+    """The little things learned from finished maps (library\\scatter.json), cached between calls."""
+    path = os.path.join(_dirs.DATA_DIR, "library", "scatter.json")
+    try:
+        mt = os.path.getmtime(path)
+    except OSError:
+        return {}
+    if _SCATTER["mtime"] != mt:
+        try:
+            with open(path) as f:
+                d_ = json.load(f)
+            from .harvest import PLACES_FORMAT
+            _SCATTER["data"] = d_.get("maps", {}) if int(d_.get("format") or 0) >= PLACES_FORMAT else {}
+        except (OSError, ValueError):
+            _SCATTER["data"] = {}
+        _SCATTER["mtime"] = mt
+    return _SCATTER["data"]
 
 
 WANT = {"village": (5, 21), "town": (22, 59), "city": (60, 600)}
@@ -704,6 +726,7 @@ def run_build(spec, settings, job):
         loc_dir = os.path.join(app_dir, "projects", export.class_name(s["name"]), "locations")
         if library is not None:
             library["_places"] = real_places() if s.get("copy_real") else []
+            library["_scatter"] = scatter_lib() if s.get("copy_real") else {}
         mods = None
         if library and (int(settings.get("mod_share", 50)) > 0 or s.get("land_only")):
             from . import roles

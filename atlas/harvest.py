@@ -424,11 +424,24 @@ def harvest(paths, lib_dir, library, log=print, progress=lambda f: None):
         except (OSError, ValueError, KeyError, TypeError):
             places = []
     report = []
+    scatter_path = os.path.join(lib_dir, "scatter.json")
+    scatter_maps = {}
+    try:
+        old_s = json.load(open(scatter_path))
+        if int(old_s.get("format") or 0) >= PLACES_FORMAT:
+            scatter_maps = old_s.get("maps") or {}
+    except (OSError, ValueError, TypeError):
+        pass
     for n, path in enumerate(paths):
         name = os.path.splitext(os.path.basename(path))[0].lower()
         try:
             models, objs = read_world(path, log, lambda f: progress((n + f) / len(paths)))
             got = find_places(models, objs, library, name, log, land=_LAND.get(os.path.abspath(path)))
+            try:
+                sc, km2 = find_scatter(models, objs, library, name, got, land=_LAND.get(os.path.abspath(path)), log=log)
+                scatter_maps[name] = dict(km2=km2, groups=sc)
+            except Exception as e:       # the little things are a bonus: never let them stop places being learned
+                log(f"{name}: the little things between places could not be learned ({e})")
         except (RuntimeError, OSError, MemoryError) as e:
             log(f"{os.path.basename(path)}: skipped ({e})")
             report.append(f"{name}: FAILED {e}")
@@ -446,6 +459,8 @@ def harvest(paths, lib_dir, library, log=print, progress=lambda f: None):
     os.makedirs(lib_dir, exist_ok=True)
     with open(out_path, "w") as f:
         json.dump(dict(format=PLACES_FORMAT, places=places), f, separators=(",", ":"))
+    with open(scatter_path, "w") as f:
+        json.dump(dict(format=PLACES_FORMAT, maps=scatter_maps), f, separators=(",", ":"))
     with open(os.path.join(lib_dir, "real_places_report.txt"), "w") as f:
         f.write("\n".join(report) + "\n")
         for p in sorted(places, key=lambda p: (p["map"], -p["buildings"])):
@@ -528,3 +543,104 @@ def import_edit(path, lib_dir, library, log=print):
         top = sorted(unknown.items(), key=lambda kv: -kv[1])[:8]
         log(f"  {sum(unknown.values())} objects were left out because their models are not in the asset library: " + ", ".join(f"{k} x{v}" for k, v in top))
     return dict(places=len(places))
+
+
+# ---------------------------------------------------------------- the little things between places
+
+_SCATTER_SKIP = re.compile(r"\\roads\\|\\rail|\\power\\|\\lamps?\\|streetlamp|\\signs?\\|terrain_occluder|spawnpoint|"
+                           r"forestpatch|activsurface|\\proxy\\|\\water\\|\\decals?\\", re.I)
+_TREE = re.compile(r"\\(plants|plants_bliss|plants_sakhal)\\(tree|t_)|\\t_", re.I)
+
+
+def find_scatter(models, objs, library, map_name, places, land=None, cap=1500, log=print):
+    """The small things out in the country between the places: a lone house, a shed by a track, a deer stand at the
+    edge of a field, a tent in the woods, a wreck by the road. Each is kept as a small group (the thing itself and
+    the fences, junk and props right around it, up to 45 m across) together with where it stood: by a road, in the
+    forest, at a forest's edge or out in the open, and which way the road was. Returns (groups, land km2)."""
+    from scipy.spatial import cKDTree
+    size = {m["p"]: (m["max"][0] - m["min"][0], m["max"][2] - m["min"][2]) for m in library.get("models", []) if "min" in m}
+    mi_all = objs[:, 0].astype(int)
+    paths = models
+    nat = np.array([bool(NATURAL.search("\\" + p)) for p in paths])
+    skip = np.array([bool(_SCATTER_SKIP.search("\\" + p)) for p in paths])
+    road = np.array(["\\roads\\parts\\" in p.lower() for p in paths])
+    tree = np.array([bool(_TREE.search("\\" + p)) for p in paths])
+    XZ = objs[:, [1, 3]]
+    road_xz = XZ[road[mi_all]]
+    tree_xz = XZ[tree[mi_all]]
+    rt = cKDTree(road_xz) if len(road_xz) else None
+    tt = cKDTree(tree_xz) if len(tree_xz) else None
+    cand = (~nat[mi_all]) & (~skip[mi_all])
+    # nothing inside the places already learned
+    if places:
+        pc = np.array([(p["x"], p["z"], p["radius"] * 1.1) for p in places])
+        if len(pc):
+            near, _ = cKDTree(pc[:, :2]).query(XZ, k=1)
+            idx = cKDTree(pc[:, :2]).query(XZ, k=1)[1]
+            cand &= near > pc[idx, 2]
+    if land is not None:
+        g_all = ground_at(land[0], land[1], objs[:, 1], objs[:, 3])
+    else:
+        g_all = np.zeros(len(objs))
+    C = np.nonzero(cand)[0]
+    if not len(C):
+        return [], 0.0
+    foot = np.array([max(size.get(paths[mi_all[i]], (0, 0))) for i in C])
+    anchors = C[foot >= 2.5]
+    if not len(anchors):
+        return [], 0.0
+    ct = cKDTree(XZ[C])
+    at = cKDTree(XZ[anchors])
+    seen = np.zeros(len(anchors), bool)
+    groups = []
+    for a in range(len(anchors)):
+        if seen[a]:
+            continue
+        # anchors within 20 m of each other belong together
+        grp, st = [a], [a]
+        seen[a] = True
+        while st:
+            b = st.pop()
+            for o in at.query_ball_point(XZ[anchors[b]], 20.0):
+                if not seen[o]:
+                    seen[o] = True
+                    grp.append(o)
+                    st.append(o)
+        cen = XZ[anchors[grp]].mean(0)
+        mem = set()
+        for g in grp:
+            mem.update(C[ct.query_ball_point(XZ[anchors[g]], 12.0)])
+        mem = sorted(mem)
+        if len(mem) > 40:
+            continue
+        rr = float(np.max(np.hypot(*(XZ[mem] - cen).T))) + 3.0
+        if rr > 45.0:
+            continue
+        g0 = float(ground_at(land[0], land[1], cen[0], cen[1])) if land is not None else float(np.min(objs[mem, 2]))
+        rows, mlist, mix = [], [], {}
+        for i in mem:
+            p = paths[mi_all[i]]
+            if p not in mix:
+                mix[p] = len(mlist)
+                mlist.append(p)
+            rows.append([mix[p], round(float(objs[i, 1] - cen[0]), 2), round(float(objs[i, 3] - cen[1]), 2), round(float(objs[i, 4]), 1),
+                         round(float(objs[i, 5]), 3), round(float(objs[i, 2] - g_all[i]), 3), round(float(objs[i, 6]), 1), round(float(objs[i, 7]), 1)])
+        dr, ri = (rt.query(cen) if rt is not None else (1e9, 0))
+        n30 = len(tt.query_ball_point(cen, 30.0)) if tt is not None else 0
+        n60 = len(tt.query_ball_point(cen, 60.0)) if tt is not None else 0
+        ctx = "road" if dr < rr + 18.0 else "forest" if n30 >= 25 else "edge" if n60 >= 25 else "open"
+        bearing = math.degrees(math.atan2(road_xz[ri][0] - cen[0], road_xz[ri][1] - cen[1])) if rt is not None else 0.0
+        groups.append(dict(models=mlist, rows=rows, ctx=ctx, r=round(rr, 1), road=round(bearing, 1), map=map_name))
+    km2 = 0.0
+    if land is not None:
+        km2 = float((land[0] > 0.5).sum()) * land[1] ** 2 / 1e6
+    total = len(groups)
+    if total > cap:
+        rng = np.random.default_rng(len(groups))
+        keep = rng.choice(total, cap, replace=False)
+        groups = [groups[i] for i in sorted(keep)]
+    for g in groups:
+        g["weight"] = total / max(len(groups), 1)
+    from collections import Counter
+    log(f"{map_name}: {total} little things out between the places (" + ", ".join(f"{v} {k}" for k, v in Counter(g['ctx'] for g in groups).items()) + ")")
+    return groups, km2
