@@ -188,6 +188,10 @@ def _fields(h, spec):
     fnoise = fbm(n, beta=2.4, seed=seed + 51)
     mnoise = fbm(n, beta=2.0, seed=seed + 67)
     land = h > 1.5
+    from . import region as _region
+    fb = _region.forest_bias(spec, n)
+    if fb is not None:          # the region plan: forest in the logging country, open farmland in the lowlands
+        fnoise = fnoise + 0.32 * fb
     thr = float(np.quantile(fnoise[land], 1.0 - forest_pct)) if land.any() and forest_pct > 0 else 2.0
     forest = (fnoise - thr) * 6.0  # >0 inside forest
     gy, gx = np.gradient(h, cell)
@@ -196,6 +200,8 @@ def _fields(h, spec):
     nrm /= np.linalg.norm(nrm, axis=2, keepdims=True)
     shade = np.clip((nrm * sun).sum(2), 0.2, 1.0).astype(np.float32)
     out = dict(h=h, slope=slope, forest=forest.astype(np.float32), meadow=mnoise, shade=shade)
+    if spec.get("_wetmask") is not None and np.asarray(spec["_wetmask"]).shape == h.shape:
+        out["wet"] = np.asarray(spec["_wetmask"], np.float32)
     from . import nature as _nature
     if _nature.gen2(spec):
         # how far from water (sea, lakes, river), in metres: beach gravel only edges the water itself, so
@@ -562,6 +568,9 @@ def render(h, spec, locs, roads, px, log=print, want_classes=True, water_tint=Fa
         if "shore_m" in f:      # low valley floors grow trees too, as long as they are back from the water
             dry = dry | ((hh > 0.3) & (upsample_band(f["shore_m"], rows_v, cols_u) > 45.0))
         is_forest = (fo + j * 2.5 > 0) & (sl < 33) & dry & (cl < 0.5)
+        if "wet" in f:
+            wet_b = upsample_band(f["wet"], rows_v, cols_u) > 0.5
+            is_forest &= ~wet_b
         c[is_forest] = FOREST
         if thin_field is not None:
             d_rows = np.clip(((size_m - (np.arange(y0, y1) + 0.5) * mpp) / size_m * 255).astype(int), 0, 255)
@@ -627,6 +636,7 @@ def render(h, spec, locs, roads, px, log=print, want_classes=True, water_tint=Fa
             sat, cls, forest_out = _from_photo(photo, sat, cls, forest_out, h, clear, spec, px)
             photo_used = True
 
+    _paint_water(sat, cls, forest_out, h, spec, px)
     # man-made paint: roads, pads, runway
     sat_im = Image.fromarray(sat)
     cls_im = Image.fromarray(cls)
@@ -697,6 +707,49 @@ def render(h, spec, locs, roads, px, log=print, want_classes=True, water_tint=Fa
         return sat, (cls if want_classes else None), forest_out
     forest_out[(cls != FOREST) & ~(thin_out & ((cls == GRASS) | (cls == TALL)))] = 0
     return sat, (cls if want_classes else None), forest_out
+
+
+def _paint_water(sat, cls, forest_out, h, spec, px):
+    """Mountain lakes and streams from the region plan, as they look from above: water over the lake bed up to
+    the lake's level, a thin line of water along each stream, muddy ground under both."""
+    lakes = spec.get("_lakes_hi") or []
+    streams = spec.get("_streams") or []
+    if not lakes and not streams:
+        return
+    size_m = spec["size_m"]
+    n = h.shape[0]
+    mpp = size_m / px
+    wcol = np.array(GROUND["water"][0], np.float32) * 0.85 + np.array((20, 40, 52), np.float32) * 0.15
+    for lk in lakes:
+        r = lk["r"] * 1.5
+        x0, x1 = int(max(0, (lk["x"] - r) / mpp)), int(min(px, (lk["x"] + r) / mpp))
+        y0, y1 = int(max(0, (size_m - lk["z"] - r) / mpp)), int(min(px, (size_m - lk["z"] + r) / mpp))
+        if x0 >= x1 or y0 >= y1:
+            continue
+        cols_u = (np.arange(x0, x1) + 0.5) * mpp / (size_m / n)
+        rows_v = (n - 1) - (size_m - (np.arange(y0, y1) + 0.5) * mpp) / (size_m / n)
+        hh = upsample_band(h, rows_v, cols_u)
+        gx_, gy_ = np.meshgrid((np.arange(x0, x1) + 0.5) * mpp, size_m - (np.arange(y0, y1) + 0.5) * mpp)
+        under = (hh < lk["level"]) & (np.hypot(gx_ - lk["x"], gy_ - lk["z"]) < lk["r"] * 1.35)
+        depth = np.clip((lk["level"] - hh) / 5.0, 0, 1)[..., None]
+        shallow = wcol * 1.15
+        water = shallow * (1 - depth) + wcol * 0.55 * depth
+        sub = sat[y0:y1, x0:x1].astype(np.float32)
+        sat[y0:y1, x0:x1] = np.where(under[..., None], water, sub).astype(np.uint8)
+        cls[y0:y1, x0:x1][under] = DIRT
+        forest_out[y0:y1, x0:x1][under] = 0
+    if streams:
+        im = Image.fromarray(sat)
+        d = ImageDraw.Draw(im)
+        cm = Image.fromarray(cls)
+        dc = ImageDraw.Draw(cm)
+        w = max(2, int(round(6.0 / mpp)))
+        for st in streams:
+            pts = [(x / mpp, (size_m - z) / mpp) for x, z in st["points"]]
+            dc.line(pts, fill=int(DIRT), width=w + max(2, int(4 / mpp)))
+            d.line(pts, fill=tuple(int(v) for v in wcol), width=w)
+        sat[...] = np.asarray(im)
+        cls[...] = np.asarray(cm)
 
 
 def preview_image(h, spec, locs, roads, px=1024):

@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.14.0"
+VERSION = "1.15.0"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "snow", "mods")
@@ -63,6 +63,9 @@ def clean_spec(spec):
     if "lakes_n" in spec:
         s["lakes_n"] = spec["lakes_n"]
     s["land_only"] = spec.get("land_only", True) is not False   # Atlas shapes the land; people build the places
+    if isinstance(spec.get("region"), dict):        # the region plan's options (region.DEFAULTS)
+        from .region import DEFAULTS as _RD
+        s["region"] = {k: v for k, v in spec["region"].items() if k in _RD}
     s["copy_real"] = (spec.get("copy_real", False) is True) and not s["land_only"]
     if s["terrain"].get("biome") not in BIOMES:
         s["terrain"]["biome"] = detect_biome(str(spec.get("prompt") or ""))
@@ -180,8 +183,20 @@ def assign_places(spec):
         t = str(l.get("type", ""))
         if t == "airfield":
             continue
-        pool = [i for i, p in enumerate(places) if p["kind"] == t and i not in used and p["roads"] >= 4]
         have_ = copyable()
+        if l.get("job"):
+            # the region plan gave this place a job: copy a real place that does that job
+            from . import region as _region
+            good_ = lambda p_: (lambda q_: q_[0] <= _places.GOOD_RISE and q_[1] >= _places.GOOD_FIT)(_places.quality(p_, have_))
+            j_ = _region.pick_place(places, l, used, quality=good_)
+            if j_ is not None and "ground" in places[j_]:
+                used.add(j_)
+                l["place"] = dict(map=places[j_]["map"], x=places[j_]["x"], z=places[j_]["z"], turn=round(float(rng.uniform(0, 360)), 1))
+                l["radius_m"] = places[j_]["radius"]
+                if places[j_].get("coastal") and not l.get("hint"):
+                    l["hint"] = "coast"
+                continue
+        pool = [i for i, p in enumerate(places) if p["kind"] == t and i not in used and p["roads"] >= 4]
         nice = [i for i in pool if _places.quality(places[i], have_)[0] <= _places.GOOD_RISE and _places.quality(places[i], have_)[1] >= _places.GOOD_FIT]
         pool = nice or pool
         if t in WANT:
@@ -230,7 +245,9 @@ def fit_copied_ground(h, spec, locs, log=print):
 
 def make_world(spec, log=print):
     """Heights with every location placed and levelled, plus roads."""
-    assign_places(spec)
+    from . import region as _region
+    if not _region.active(spec):
+        assign_places(spec)
     if spec.get("fine_land") and spec["size_m"] < 15360 and spec["grid"] % 2 == 0:
         # the same land as always, then twice as many heights each way: the shape of the hills does not change,
         # but a copied place's own ground (kerbs, banks, terraces) has cells small enough to hold it
@@ -247,6 +264,15 @@ def make_world(spec, log=print):
     if (spec.get("terrain") or {}).get("river") and not spec.get("wild"):
         from . import layout as _lay
         _lay._water(h, spec["size_m"] / h.shape[0], int(spec.get("seed", 1)), log)    # lakes and a river, before places are set out
+    if _region.active(spec):
+        # the region plan: what each part of the land is for, a job for every place and the infrastructure a
+        # working region needs; then mountain lakes and streams are cut before places are set out around them
+        _region.plan(h, spec, log)
+        from . import networks as _net
+        _net.water(h, spec, log)
+        assign_places(spec)
+    else:
+        _region.COSTS.clear(); _region.WET["mask"] = None
     locs = locations.place_locations(h, spec, log)
     by_key = {(p["map"], p["x"], p["z"]): p for p in real_places()}
     for l in locs:
@@ -307,8 +333,11 @@ def make_world(spec, log=print):
     from .populate import _smooth_line
     for r_ in rds:   # the line the pieces will follow is the line the road bed is graded along
         if len(r_["points"]) >= 3:
-            r_["points"] = [[round(float(x_), 1), round(float(z_), 1)] for x_, z_ in _smooth_line(r_["points"])]
+            r_["points"] = [[round(float(x_), 1), round(float(z_), 1)] for x_, z_ in _smooth_line(r_["points"], edge_fix=_nature.gen2(spec))]
     grade_roads(h, spec, locs, rds, log)
+    if _region.active(spec):
+        from . import networks as _net
+        _net.after_roads(h, spec, locs, rds, log)      # railway, power grid, footpaths
     _sculpted(h, spec, log)
     return h, locs, rds
 
@@ -656,6 +685,11 @@ def retire_old_work(cls, token, log):
     log(f"Fresh start: {moved} old paint and editor file{'s' if moved != 1 else ''} moved to {dest} (kept, not deleted).")
 
 
+def _region_active(s):
+    from . import region as _r
+    return bool(_r.active(s))
+
+
 def run_build(spec, settings, job):
     job.running, job.error, job.result, job.progress = True, None, None, 0.02
     out_dir = settings.get("output_dir") or os.path.join(_dirs.DATA_DIR, "output")
@@ -738,8 +772,8 @@ def run_build(spec, settings, job):
             # first build on this PC: without the list of the game's trees, rocks and buildings the map comes out bare.
             # An older list is scanned again once, since it missed models (the game's car wrecks).
             job.log("Scanning the game's trees, rocks and buildings (about a minute, once)..." if library is None else
-                    "Scanning the game's models again: this version of Atlas also uses the game's car and truck wrecks "
-                    "(about a minute, once)...")
+                    "Scanning the game's models again: this version of Atlas also uses the game's car wrecks, ponds and "
+                    "streams (about a minute, once)...")
             try:
                 folders = [f.strip() for f in (settings.get("asset_folders") or "").replace(";", "\n").split("\n")
                            if f.strip() and os.path.isdir(f.strip())]
@@ -789,7 +823,7 @@ def run_build(spec, settings, job):
                 net = (s.get("_wild") or {}).get("roads") or [r.get("points") for r in (rds or []) if isinstance(r, dict)]
                 result["server_mission"] = _mission.write_server_mission(
                     out_dir, cls, s["name"], VERSION, h, s["size_m"], lots, locs + (s.get("_own_sites") or []), net, proj.get("buildings") or [],
-                    settings, os.path.join(app_dir, "cache"), job.log)
+                    settings, os.path.join(app_dir, "cache"), job.log, region=_region_active(s))
             except Exception as e:
                 job.log(f"WARNING: the server mission could not be written ({e}). The map itself is not affected.")
         if on_windows:

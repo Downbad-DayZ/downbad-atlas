@@ -12,10 +12,11 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKIP_DIRS = {"proxy", "proxies", "data", "anims", "characters", "weapons", "gear", "vehicles", "ui", "sounds",
              "animals", "ai", "modulesdayz", "server", "worlds", "surfaces", "water", "clutter"}
-LIBRARY_FORMAT = 2     # 2: the game's car and truck wrecks (structures\\wrecks\\vehicles) are included
+LIBRARY_FORMAT = 3     # 2: the game's car and truck wrecks (structures\\wrecks\\vehicles); 3: its ponds and streams (DZ\\water)
 VANILLA_TOPS = ("structures", "structures_bliss", "structures_sakhal", "structures_takistan",
                 "plants", "plants_bliss", "plants_sakhal", "plants_takistan",
-                "rocks", "rocks_bliss", "rocks_sakhal", "rocks_takistan")
+                "rocks", "rocks_bliss", "rocks_sakhal", "rocks_takistan",
+                "water", "water_bliss", "water_sakhal")       # pond squares and stream pieces for lakes and streams
 
 
 def categorise(rel):
@@ -31,6 +32,8 @@ def categorise(rel):
         return "plant", "other"
     if "rocks" in joined or name.startswith("rock") or name.startswith("stone"):
         return "rock", "rock"
+    if joined.startswith("dz\\water"):
+        return "water", parts[-2]
     if "\\roads\\parts" in joined:
         return "road", "part"
     if "\\roads" in joined:

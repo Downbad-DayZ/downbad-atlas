@@ -419,7 +419,7 @@ def road_wrecks(objs, cat, occ, roads, locs, spec, rng, log):
     (places bring their own wrecks)."""
     pool = [m for m in cat.models if re.search(WRECK_RX, m["p"])]
     if not pool:
-        log("Wrecks: the asset library has no car wrecks yet (it is scanned again on this build); none placed.")
+        log("Wrecks: the asset library has no car wrecks; none placed. Press Scan assets on the Assets tab, then build again.")
         return 0
     size_m = objs.size_m
     made = 0

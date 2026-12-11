@@ -48,6 +48,7 @@ KIND = {
     "landmark": (("Historical", "Hunting"), ("InfectedSolitude", "InfectedVillage"), (1, 3), 2),
     "castle": (("Historical", "Hunting"), ("InfectedSolitude", "InfectedVillage"), (2, 4), 2),
     "camp": (("Hunting",), ("InfectedSolitude", "InfectedVillage"), (1, 2), 2),
+    "fuel": (("Industrial", "Town"), ("InfectedSolitude", "InfectedVillage"), (1, 3), 1),
 }
 VEHICLES = ["VehicleCivilianSedan", "VehicleHatchback02", "VehicleOffroadHatchback", "VehicleSedan02",
             "VehicleTruck01", "VehicleOffroad02"]
@@ -166,7 +167,7 @@ def _sites(lots, locs):
 
 
 # ------------------------------------------------------------------ the files that depend on the map
-def area_flags(path, land, sites):
+def area_flags(path, land, sites, high_bump=False):
     """areaflags.map: for every 3.75 m of a 4096 grid, what kind of place it is (usage) and how deep into the
     map it is (tier). Layout read from Bohemia's own files: six 32-bit numbers (grid width and height, world width
     and height, 32, 0), then one 32-bit usage value per cell, then one 8-bit tier value per cell, rows from the
@@ -182,6 +183,10 @@ def area_flags(path, land, sites):
     if d.size:
         q = np.quantile(d, [0.38, 0.68, 0.9])
         t = 1 + (land.inland > q[0]).astype(np.uint8) + (land.inland > q[1]) + (land.inland > q[2])
+        if high_bump:
+            # a region plan's map: the high, remote ground is a step harder as well (mountains, ridges)
+            top = max(float(np.percentile(land.h[land.land], 99)), 1.0)
+            t = np.minimum(4, t + (land.h > top * 0.6).astype(np.uint8))
         tier[land.land] = (1 << (t[land.land] - 1)).astype(np.uint8)
     yy, xx = np.mgrid[0:n, 0:n]
     wx, wz = xx * land.cell, (n - 1 - yy) * land.cell
@@ -610,7 +615,8 @@ The economy files are (c) Bohemia Interactive a.s., used under the Arma and DayZ
 """
 
 
-def write_server_mission(out_dir, cls, name, version, h, size_m, lots, locs, roads, buildings, settings, cache_dir, log=lambda m: None):
+def write_server_mission(out_dir, cls, name, version, h, size_m, lots, locs, roads, buildings, settings, cache_dir, log=lambda m: None,
+                         region=False):
     """Writes Missions/dayzOffline.<cls>. Returns the folder."""
     template = find_template(settings, cache_dir, log)
     d = os.path.join(out_dir, "Missions", f"dayzOffline.{cls}")
@@ -638,7 +644,7 @@ def write_server_mission(out_dir, cls, name, version, h, size_m, lots, locs, roa
     os.makedirs(os.path.join(d, "env"), exist_ok=True)
     n_zed = infected(os.path.join(d, "env", "zombie_territories.xml"), sites, events)
     herds = animals(d, template, land, sites, rng)
-    area_flags(os.path.join(d, "areaflags.map"), land, sites)
+    area_flags(os.path.join(d, "areaflags.map"), land, sites, high_bump=region)
     n_build = building_groups(os.path.join(d, "mapgrouppos.xml"), template, buildings)
     for f in ("mapgroupcluster.xml", "mapgroupcluster01.xml", "mapgroupcluster02.xml", "mapgroupcluster03.xml", "mapgroupcluster04.xml", "mapgroupdirt.xml"):
         with open(os.path.join(d, f), "w", encoding="utf-8", newline="\n") as fh:

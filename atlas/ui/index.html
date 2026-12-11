@@ -234,6 +234,16 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
   <h3 class="st">Coastlines it may use</h3><div class="wpchecks" id="wpCoasts"></div>
   <h3 class="st">Forest types it may use</h3><div class="wpchecks" id="wpBiomes"></div>
   <h3 class="st">Places on every map</h3><div class="grid5" id="wpPlaces"></div>
+  <h3 class="st">The region on every map</h3>
+  <div class="grid5">
+    <div><label>Railway</label><select id="wpRail"><option value="1">Yes</option><option value="0">No</option></select></div>
+    <div><label>Power grid</label><select id="wpPower"><option value="1">Yes</option><option value="0">No</option></select></div>
+    <div><label>Mountain lakes</label><input id="wpLakesHi" type="number" min="0" max="8"></div>
+    <div><label>Streams</label><input id="wpStreams" type="number" min="0" max="12"></div>
+    <div><label>Industry added</label><select id="wpIndustry"><option value="normal">Normal</option><option value="few">A little</option><option value="many">A lot</option><option value="none">None</option></select></div>
+    <div><label>Farms added</label><select id="wpFarms"><option value="normal">Normal</option><option value="few">A few</option><option value="many">A lot</option><option value="none">None</option></select></div>
+    <div><label>What happened here</label><select id="wpStory"><option value="normal">Normal</option><option value="few">A little</option><option value="many">A lot</option><option value="none">Nothing</option></select></div>
+  </div>
   <div class="row top"><button onclick="wpSave()">Save this profile</button><span id="wpSaveState" class="ver"></span></div>
 </section>
 <section>
@@ -278,6 +288,16 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
   <li><b>Land only: my own list of sites.</b> Flat ground for exactly the places you name.</li></ul>
   <p>Then set the land. <b>Shape</b>: island, coastline, inland, archipelago, peninsula, twin islands or an island with a great bay. <b>Mountains</b>: rolling hills, a spine, a range on one side, a central massif, scattered peaks, a plateau or low country. <b>Coastline</b>: smooth, normal, rugged or fjords. Also beaches, lakes, a river, forests and ground. Build a 5 km map first if you are new: it takes minutes instead of half an hour.</p>
   <p>For copied places, set how many of each kind you want, press <b>Draw places</b>, then <b>Propose a layout</b>. Drag places where you want them and press <b>Build this map</b>. For land only, press <b>Show me four options</b>, click the one you like and build. Close DayZ before building.</p>
+
+  <h3>The region: what Atlas builds around your places</h3>
+  <p>On new maps, Atlas first works out what each part of the land is for: farmland on the flat lowlands, logging in the forested hills, quarries in the rocky ground, the port in a sheltered bay, the military on high ground, towns where the valleys meet. Every place you ask for gets a job (a village becomes a farming, fishing or logging village; an industrial site a sawmill, mine or factory) and is copied from a real place that does that job, set where it makes sense. Then Atlas adds what ties a region together:</p>
+  <ul><li><b>Infrastructure:</b> a power station, sawmills, quarries, farms, fuel stations, a rail depot and logging camps, on top of the places you asked for. They are marked as extra and do not count against your numbers.</li>
+  <li><b>Railway:</b> a line through the depot, port and main towns with spurs to industry, graded to a gentle climb, level crossings where roads cross, stations at the towns.</li>
+  <li><b>Power grid:</b> big pylons from the power station to a substation outside every town, then poles on into town.</li>
+  <li><b>Water:</b> lakes up in the hills and streams down the real drainage lines, made from the game's own pond and stream pieces.</li>
+  <li><b>Footpaths</b> to camps, castles and viewpoints, and <b>what happened here</b>: checkpoints, convoys, pileups, crashed helicopters, refugee and survivor camps.</li>
+  <li><b>Loot</b> gets a step harder on the high, remote ground.</li></ul>
+  <p>Every part has an option under <b>The region around the places</b> on the New map page, and in each wipe profile. Maps made before this version keep exactly what they had.</p>
 
   <h3>4. Look at it in the game</h3>
   <p>Press <b>Play</b>. DayZ starts on your map with a test character. Press <span class="k">C</span> in the game to jump from one building lot to the next. A map picture and a list of every lot with its position are in the output folder.</p>
@@ -409,6 +429,21 @@ dialog h3{margin:22px 0 4px;font-size:15px;color:var(--teal)}dialog h3:first-of-
     <label><input type="checkbox" class="plLeave" value="power" checked> Power lines and poles</label>
     <label><input type="checkbox" class="plLeave" value="rocks" checked> Rocks</label>
     <label><input type="checkbox" class="plLeave" value="trees" checked> Trees and bushes</label></div>
+
+  <div style="margin-top:22px">
+  <h3 class="st">The region around the places</h3>
+  <p class="sub">Atlas works out what each part of the land is for (farms on the flat lowlands, logging in the forested hills, quarries in the rock, the port in a sheltered bay, the military on high ground), gives every place a job and sets it where that job makes sense, then builds what ties a region together. Places Atlas adds for the region (power station, sawmills, quarries, farms, fuel stations, a rail depot, logging camps) come on top of the ones you ask for above. New maps only.</p>
+  <div class="grid5">
+    <div><label>Region plan</label><select id="rgPlan" onchange="stale()"><option value="1">On: jobs, zones and the networks below</option><option value="0">Off: places only, as before</option></select></div>
+    <div><label>Railway</label><select id="rgRail" onchange="stale()"><option value="1">Yes: depot, port, towns, spurs to industry</option><option value="0">No railway</option></select><div class="hint">Track graded to a gentle climb, level crossings where roads cross, stations at the towns.</div></div>
+    <div><label>Power grid</label><select id="rgPower" onchange="stale()"><option value="1">Yes: power station, pylons, substations</option><option value="0">No power grid</option></select><div class="hint">Big pylons from the power station to a substation outside every town, poles on into town.</div></div>
+    <div><label>Mountain lakes</label><input id="rgLakes" type="number" min="0" max="8" value="2" onchange="stale()"><div class="hint">Real water up in the hills, in natural hollows.</div></div>
+    <div><label>Streams</label><input id="rgStreams" type="number" min="0" max="12" value="3" onchange="stale()"><div class="hint">Down the real drainage lines from the hills to the sea or a lake.</div></div>
+    <div><label>Industry</label><select id="rgIndustry" onchange="stale()"><option value="normal">Normal</option><option value="few">A little</option><option value="many">A lot</option><option value="none">None added</option></select><div class="hint">Power station, sawmills, quarries, fuel stations, logging camps.</div></div>
+    <div><label>Farms</label><select id="rgFarms" onchange="stale()"><option value="normal">Normal</option><option value="few">A few</option><option value="many">A lot</option><option value="none">None added</option></select><div class="hint">On the flat farmland, joined by farm tracks.</div></div>
+    <div><label>What happened here</label><select id="rgStory" onchange="stale()"><option value="normal">Normal</option><option value="few">A little</option><option value="many">A lot</option><option value="none">Nothing</option></select><div class="hint">Checkpoints, convoys, pileups, crashed helicopters, refugee and survivor camps.</div></div>
+    <div><label>Footpaths</label><select id="rgTrails" onchange="stale()"><option value="1">Yes: to camps, castles and viewpoints</option><option value="0">No footpaths</option></select></div>
+  </div></div>
 
   <div style="margin-top:22px">
   <h3 class="st">Your own builds</h3>
@@ -602,6 +637,12 @@ function plSpec(){
   const locations=plPicks.map(p=>{ const l={id:p.key,type:p.kind,name:p.name,size:'M'}; if(p.map) l.place={map:p.map,x:p.x,z:p.z,turn:p.turn||0,keep:true}; const at=plLocPos[p.key]; if(at) l.pin=[at.x,at.z]; return l; });
   return Object.assign(landSpec(),{seed:plSeed,land_only:false,copy_real:true,locations,builds,leave_out:[...document.querySelectorAll('.plLeave:checked')].map(e=>e.value),_want_heights:true});
 }
+function rgRead(){
+  const v=id=>$(id)?$(id).value:null;
+  return {plan:v('rgPlan')!=='0',rail:v('rgRail')!=='0',power:v('rgPower')!=='0',water:(+v('rgLakes')||0)+(+v('rgStreams')||0)>0,
+    lakes:Math.max(0,Math.min(8,+v('rgLakes')||0)),streams:Math.max(0,Math.min(12,+v('rgStreams')||0)),
+    industry:v('rgIndustry')||'normal',farms:v('rgFarms')||'normal',story:v('rgStory')||'normal',trails:v('rgTrails')!=='0'};
+}
 function mixShow(){ $('mixBox').classList.toggle('hide',$('biome').value!=='mixed'); }
 function mixRead(t){
   // "Several biomes": the ticked ones (warmest first is worked out by Atlas); the first also stands as the biome
@@ -620,7 +661,7 @@ function landSpec(){
   mixRead(t);
   if($('ground').value) t.ground=$('ground').value; if($('floor').value) t.floor=$('floor').value;
   if($('srcReal').checked&&spec.terrain&&spec.terrain.real) t.real=spec.terrain.real;
-  return {name:$('name').value.trim()||'New Map',size_m:+$('size').value,lakes_n:+$('lakesN').value||0,fine_land:$('plFine').value==='1',terrain:t};
+  return {name:$('name').value.trim()||'New Map',size_m:+$('size').value,lakes_n:+$('lakesN').value||0,fine_land:$('plFine').value==='1',terrain:t,region:rgRead()};
 }
 function plNewLand(){ plSeed=1+Math.floor(Math.random()*99998); plPos={}; plLocPos={}; plPropose(true); }
 async function plPropose(scroll){
@@ -931,6 +972,9 @@ function wpShow(){
   $('wpSize').value=p.size_m; [$('wpLand0').value,$('wpLand1').value]=p.land; [$('wpH0').value,$('wpH1').value]=p.height; [$('wpF0').value,$('wpF1').value]=p.forest;
   $('wpRiver').value=Math.round(100*(p.river||0));
   wpChecks('wpStyles',wp.lists.shapes,p.styles); wpChecks('wpMtns',wp.lists.mountains,p.mountains); wpChecks('wpCoasts',wp.lists.coasts,p.coasts); wpChecks('wpBiomes',wp.lists.biomes.filter(b=>b!=='mods'),p.biomes);
+  const rg=Object.assign({rail:true,power:true,lakes:2,streams:3,industry:'normal',farms:'normal',story:'normal'},p.region||{});
+  $('wpRail').value=rg.rail?'1':'0'; $('wpPower').value=rg.power?'1':'0'; $('wpLakesHi').value=rg.lakes; $('wpStreams').value=rg.streams;
+  $('wpIndustry').value=rg.industry; $('wpFarms').value=rg.farms; $('wpStory').value=rg.story;
   $('wpPlaces').innerHTML=PL_KINDS.map(([kk,l])=>'<div><label>'+l+'</label><input type="number" min="0" max="40" id="wpp_'+kk+'" value="'+(p.places[kk]||0)+'"></div>').join('');
   wpList();
 }
@@ -939,6 +983,9 @@ function wpRead(){
   p.size_m=+$('wpSize').value; p.land=[+$('wpLand0').value,+$('wpLand1').value].sort((a,b)=>a-b); p.height=[+$('wpH0').value,+$('wpH1').value].sort((a,b)=>a-b);
   p.forest=[+$('wpF0').value,+$('wpF1').value].sort((a,b)=>a-b); p.river=Math.max(0,Math.min(100,+$('wpRiver').value||0))/100;
   p.styles=on('wpStyles'); p.mountains=on('wpMtns'); p.coasts=on('wpCoasts'); p.biomes=on('wpBiomes');
+  p.region={rail:$('wpRail').value==='1',power:$('wpPower').value==='1',lakes:Math.max(0,Math.min(8,+$('wpLakesHi').value||0)),
+    streams:Math.max(0,Math.min(12,+$('wpStreams').value||0)),industry:$('wpIndustry').value,farms:$('wpFarms').value,story:$('wpStory').value};
+  p.region.water=(p.region.lakes+p.region.streams)>0;
   p.places={}; PL_KINDS.forEach(([kk])=>{ const v=+$('wpp_'+kk).value||0; if(v>0) p.places[kk]=v; });
   for(const [f,n] of [['styles','land shape'],['mountains','mountain layout'],['coasts','coastline'],['biomes','forest type']]) if(!p[f].length) throw new Error('Tick at least one '+n+'.');
   if(!Object.keys(p.places).length) throw new Error('Ask for at least one place.');

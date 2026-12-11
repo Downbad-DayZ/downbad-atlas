@@ -137,7 +137,8 @@ def make_spec(profile, seed, skip=()):
     name = NAMES[int(seed) % len(NAMES)]
     spec = dict(name=name, size_m=int(profile["size_m"]), seed=int(seed), land_only=False, copy_real=True,
                 locations=locs, builds=[], lakes_n=_pick(rng, profile["lakes"]), fine_land=True,
-                leave_out=["rail", "lights", "power", "rocks", "trees"], terrain=terrain)
+                leave_out=["rail", "lights", "power", "rocks", "trees"], terrain=terrain,
+                region=dict(profile.get("region") or {}))
     return spec, short
 
 

@@ -5,7 +5,7 @@ a = Analysis(
     pathex=["."],
     datas=[("atlas/ui", "atlas/ui"), ("atlas/data", "atlas/data"),
            ("atlas/templates", "atlas/templates"), ("atlas/packs", "atlas/packs")],
-    hiddenimports=["winreg", "atlas.nature", "atlas.landform"],
+    hiddenimports=["winreg", "atlas.nature", "atlas.landform", "atlas.region", "atlas.networks", "atlas.story"],
     excludes=["tkinter", "matplotlib", "scipy", "pandas", "pytest", "IPython"],
     noarchive=False,
 )

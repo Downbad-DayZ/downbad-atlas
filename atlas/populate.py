@@ -430,9 +430,13 @@ def lay_road(objs, cat, occ, points, kind, tag="road", avoid_existing=True, stop
     return laid
 
 
-def _smooth_line(points, passes=4, window=5):
+def _smooth_line(points, passes=4, window=5, edge_fix=False):
     """A route on the 20 m planning grid, made into a line a road can follow: grid corners rounded off (Chaikin),
-    then a moving average. The two ends stay exactly where they were."""
+    then a moving average. The two ends stay exactly where they were.
+
+    edge_fix: the moving average near the ends used to count missing points beyond the end as zero, which pulled
+    the points next to each end towards the map's corner (a hook at both ends of every line). Maps on land
+    generator 2 use the fixed average; older maps keep the old one so they rebuild exactly as they were."""
     P = np.asarray(points, dtype=np.float64)
     if len(P) < 3:
         return P
@@ -445,7 +449,11 @@ def _smooth_line(points, passes=4, window=5):
     R, _ = _resample(P, 4.0)
     if len(R) > 2 * window + 2:
         k = np.ones(window) / window
-        sm = np.stack([np.convolve(R[:, 0], k, mode="same"), np.convolve(R[:, 1], k, mode="same")], 1)
+        if edge_fix:
+            Rp = np.pad(R, ((window // 2, window - 1 - window // 2), (0, 0)), mode="edge")
+            sm = np.stack([np.convolve(Rp[:, 0], k, mode="valid"), np.convolve(Rp[:, 1], k, mode="valid")], 1)
+        else:
+            sm = np.stack([np.convolve(R[:, 0], k, mode="same"), np.convolve(R[:, 1], k, mode="same")], 1)
         w = np.minimum(np.arange(len(R)), np.arange(len(R))[::-1])
         f = np.clip(w / float(window), 0.0, 1.0)[:, None]
         R = R * (1 - f) + sm * f
@@ -1445,9 +1453,13 @@ _SKIP = {"rail": re.compile(r"\\rail\\tracks\\|\\rail\\misc\\rail_(?!platform)|l
          "power": re.compile(r"\\power\\power_(pole|wire|hv_|vhv_)", re.I)}
 
 
-def _left_out(path):
-    """True when this piece of a copied place is one the user asked to leave behind (train tracks, street lights...)."""
-    return any(k in _SKIP and _SKIP[k].search(path) for k in _LEAVE_OUT[0])
+def _left_out(path, keep=()):
+    """True when this piece of a copied place is one the user asked to leave behind (train tracks, street lights...).
+    keep: kinds this particular place keeps anyway (a rail depot keeps its tracks, a power station its pylons)."""
+    return any(k in _SKIP and k not in keep and _SKIP[k].search(path) for k in _LEAVE_OUT[0])
+
+
+_JOB_KEEPS = {"rail": ("rail",), "power": ("power",), "harbour": ("rail",)}
 
 
 def _leans_by_itself(model_path):
@@ -1527,9 +1539,10 @@ def transplant(objs, cat, occ, loc, place, rng, log):
     base = float(loc.get("height", 0.0))
     made = missing = wet = skipped = hanging = 0
     pending = []
+    keeps = _JOB_KEEPS.get(loc.get("job"), ())
     for row in place["objects"]:
         mi, dx, dz, yaw, scale, rel = row[:6]
-        if _left_out(place["models"][mi]):
+        if _left_out(place["models"][mi], keeps):
             skipped += 1
             continue
         pitch, roll = (float(row[6]), float(row[7])) if len(row) >= 8 else (0.0, 0.0)
@@ -1710,6 +1723,8 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
             m_trees, m_bushes = [], []
     style_names = sorted(styles)
 
+    from .nature import gen2 as _g2
+    _gen2_lines = _g2(spec)          # new maps: road lines without the old hook at their ends (_smooth_line)
     # 1. runways first, so connecting roads stop at the edge of the strip; then the roads
     _WORK_DRIVE[0] = spec.get("_work_drive")
     lo = spec.get("leave_out")
@@ -1771,7 +1786,7 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
         for pts in (_clip_road(r["points"], copied_sites) if copied_sites else [[p for p in r["points"]]]):
             if len(pts) < 2:
                 continue
-            line = [tuple(p) for p in _smooth_line(pts)]
+            line = [tuple(p) for p in _smooth_line(pts, edge_fix=_gen2_lines)]
             ea, eb = street_end(line), street_end(line[::-1])
             # an end that reaches into a copied place without meeting one of its streets stops at the place's edge:
             # a road from outside never runs in among a place's own streets
@@ -1944,6 +1959,14 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
     v2 = _nature.gen2(spec) and isinstance(cls, np.ndarray)      # (a wipe check passes no ground map: places only)
     if v2:
         spec.setdefault("scatter_share", 1.0)          # as many little things as the real maps have
+    from . import region as _region_
+    if _region_.active(spec):
+        # the region's networks: lakes and streams, railway, pylons and substations (before the little things,
+        # so those keep clear of the track and the water)
+        from . import networks as _networks
+        _networks.place(objs, cat, occ, spec, rng, log, locs)
+        from . import story as _story
+        _story.tell(objs, cat, occ, roads, locs, spec, rng, log)
     if not land_only and (library.get("_scatter") or {}) and spec.get("scatter", True) is not False:
         place_scatter(objs, cat, occ, forest_mask, locs, spec, rng, log, library.get("_scatter"))
     if v2:

@@ -346,7 +346,8 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
     from . import ground as _ground
     _ground.write_files(d_data, prefix, [nm for nm in LAYERS if nm in _ground.NAMES], log)
     clean = [{k: v for k, v in l.items() if not k.startswith("_")} for l in locs]
-    saved = {k: v for k, v in spec.items() if k != "_biomes"}      # worked out again from the land on every build
+    # grids worked out again from the land on every build are not saved
+    saved = {k: v for k, v in spec.items() if k not in ("_biomes", "_region", "_wetmask")}
     project = dict(format=1, spec=saved, class_name=cls_name, prefix=prefix, locations=clean, roads=roads)
     with open(os.path.join(d_src, "project.json"), "w") as f:
         json.dump(project, f, indent=1)

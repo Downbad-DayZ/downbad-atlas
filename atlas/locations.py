@@ -18,6 +18,9 @@ TYPES = {
     "castle":        dict(label="Castle",        radius=(50, 70, 90),    prefer="high", map_type="Local",   priority=7, away=250),
     "camp":          dict(label="Camp",          radius=(40, 55, 75),    prefer="any",  map_type="Local",   priority=8),
     "poi":           dict(label="Point of interest", radius=(50, 80, 120), prefer="any", map_type="Local",  priority=8),
+    # added by the region plan (region.py)
+    "farm":          dict(label="Farm",          radius=(60, 90, 130),   prefer="flat", map_type="Local",   priority=6),
+    "fuel":          dict(label="Fuel station",  radius=(30, 45, 60),    prefer="low",  map_type="Local",   priority=7),
 }
 SIZES = {"S": 0, "M": 1, "L": 2}
 SETTLEMENTS = ("city", "town", "village")
@@ -40,6 +43,8 @@ def normalise(loc, i):
                 hint=str(loc.get("hint", "") or "").lower(),
                 notes=str(loc.get("notes", "") or "")[:400],
                 **({"place": loc["place"]} if loc.get("place") else {}),
+                **({"job": str(loc["job"])} if loc.get("job") else {}),
+                **({"extra": True} if loc.get("extra") else {}),
                 **({"radius_m": float(loc["radius_m"])} if _num(loc.get("radius_m")) else {}),
                 **({"pin": [float(loc["pin"][0]), float(loc["pin"][1])]} if isinstance(loc.get("pin"), (list, tuple)) and len(loc["pin"]) == 2 else {}))
 
@@ -165,6 +170,10 @@ def place_locations(h, spec, log=print):
         water_frac, mean_slope, local_mean = by_rc[rc]
 
         pen = mean_slope / 12.0 + _hint_penalty(l["hint"], u, v, coast_m, elev_n)
+        from . import region as _region
+        rc_cost = _region.cost_for(l)
+        if rc_cost is not None and rc_cost.shape == pen.shape and not l["hint"].strip():
+            pen = pen + 2.2 * box_blur(rc_cost, max(1, rc // 2))      # the region plan: where this job makes sense
         pref = rule["prefer"]
         spread = idx in aims
         if pref == "low":
@@ -189,6 +198,8 @@ def place_locations(h, spec, log=print):
             ok &= (water_frac > 0.08) & (water_frac < 0.6)
         else:
             ok &= water_frac < 0.06
+        if _region.WET["mask"] is not None and _region.WET["mask"].shape == ok.shape:
+            ok &= box_blur(_region.WET["mask"].astype(np.float32), rc) < 0.02      # lakes and streams stay clear
 
         offshore_ok = any(w in l["hint"] for w in ("island", "offshore", "islet"))
         chosen = None
@@ -254,7 +265,11 @@ def place_locations(h, spec, log=print):
 
 
 def count_by_type(locs):
+    """How many of each kind of place was asked for or placed. The region plan's own additions (marked extra)
+    are not counted: they are not part of what was asked for."""
     c = {}
     for l in locs:
+        if l.get("extra"):
+            continue
         c[l["type"]] = c.get(l["type"], 0) + 1
     return c
