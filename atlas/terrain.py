@@ -115,9 +115,17 @@ def generate_heights(spec, log=print):
     s = shape - thr
     s = s - border * (np.abs(s) + 0.25)  # force open water at the map border
 
+    gen = int(t.get("gen", 1) or 1)
+    if gen >= 2 and style != "inland":
+        # pockets below sea level cut off from open water would be grey puddles: they become low dry ground
+        from . import landform
+        sea = s <= 0
+        s = np.where(sea & ~landform.sea_connected(sea, border_sea=True), 0.004, s).astype(np.float32)
     pos = np.clip(s, 0, None)
     top = max(float(np.quantile(pos[pos > 0], 0.995)) if (pos > 0).any() else 1.0, 1e-6)
     pn = np.clip(pos / top, 0, 1.2)
+    if gen >= 2:
+        return _generate_v2(s, pn, u, v, ca, sa, t, seed, cell, relief, rugged, style, log)
     curve = 1.25 + 0.9 * (1 - rugged)
     h_land = np.power(pn, curve) * relief
     mtn = t.get("mountains", "rolling")
@@ -150,6 +158,22 @@ def generate_heights(spec, log=print):
             f"(asked for {relief:.0f}). Raise ruggedness for taller, steeper hills.")
     log(f"Terrain: {n}x{n} cells at {cell:g} m, land {100 * float((h > 0).mean()):.0f}%, "
         f"highest point {h.max():.0f} m, deepest {h.min():.0f} m")
+    return h
+
+
+def _generate_v2(s, pn, u, v, ca, sa, t, seed, cell, relief, rugged, style, log):
+    """Land generator 2 (see landform.py). Only maps whose settings say terrain.gen = 2 use it."""
+    from . import landform
+    h = landform.relief(s, pn, u, v, ca, sa, t, seed, cell, relief, rugged, style)
+    cap = max_slope_deg(t)
+    h = limit_slope(h, cell, cap)
+    h = np.where(np.abs(h) < 0.25, np.where(h >= 0, 0.35, -0.35), h).astype(np.float32)
+    land = h > 0
+    if land.any():
+        sl = slope_deg(np.maximum(h, 0), cell)[land]
+        log(f"Terrain: {h.shape[0]}x{h.shape[0]} cells at {cell:g} m, land {100 * float(land.mean()):.0f}%, "
+            f"highest point {h.max():.0f} m; {100 * float((sl < 5).mean()):.0f}% of the land is flat (under 5 degrees), "
+            f"{100 * float((sl > 25).mean()):.0f}% is steep (over 25 degrees).")
     return h
 
 
@@ -190,6 +214,9 @@ def max_slope_deg(t):
         return 55.0
     if t.get("max_slope_deg"):
         return float(np.clip(t["max_slope_deg"], 8, 60))
+    if int(t.get("gen", 1) or 1) >= 2:
+        # real maps have properly steep ridges and valley sides; only cliffs nobody could climb are trimmed
+        return 34.0 + 2.0 * float(np.clip(t.get("ruggedness", 5), 0, 10))
     return 9.0 + 1.8 * float(np.clip(t.get("ruggedness", 5), 0, 10))
 
 
@@ -346,11 +373,12 @@ def blend_places(h, cell, locs):
     h[...] = np.where(mask, T, out)
 
 
-def settle_sites(h, cell, locs, max_deg, log=lambda s: None):
+def settle_sites(h, cell, locs, max_deg, log=lambda s: None, skirt_deg=None):
     """Last terrain step. Keeps every levelled site exactly level, fills under sites that would
-    otherwise sit on a ledge, and re-applies the hillside limit everywhere else."""
+    otherwise sit on a ledge, and re-applies the hillside limit everywhere else. skirt_deg (if given) is how
+    steep the ground built up around a site may be, when that should be gentler than the land's own limit."""
     n = h.shape[0]
-    step = float(np.tan(np.radians(max_deg)) * cell)
+    step = float(np.tan(np.radians(min(max_deg, skirt_deg or max_deg))) * cell)
     pad = np.full((n, n), -1e9, np.float32)
     g = np.full((n, n), -1e9, np.float32)
     for l in locs:

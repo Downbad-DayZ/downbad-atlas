@@ -261,7 +261,8 @@ def write_navmesh_helper(out_dir, mod_dir, paths, cls, spawn, extra_mods=(), dat
     os.makedirs(os.path.dirname(save_to), exist_ok=True)
     mods = ";".join([mod_dir] + [m for m in extra_mods if m])
     diag = os.path.join(paths.get("game") or "", "DayZDiag_x64.exe")
-    gen = find_tool(paths.get("tools") or "", "NavMeshGenerator.exe")
+    # the generator is NavMeshGenerator_x64.exe in current DayZ Tools (older ones called it NavMeshGenerator.exe)
+    gen = find_tool(paths.get("tools") or "", "NavMeshGenerator_x64.exe") or find_tool(paths.get("tools") or "", "NavMeshGenerator.exe")
     bat = os.path.join(out_dir, f"Make-navmesh-{cls}.bat")
     with open(bat, "w", newline="") as f:
         f.write("@echo off\r\n"

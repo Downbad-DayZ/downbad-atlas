@@ -35,15 +35,78 @@ GROUNDS = {
                          (96, 96, 94)], dtype=np.float32),
         beach=3.4, water=((92, 176, 168), (18, 62, 96))),
 }
+# Snow: Sakhal's ground textures. Their exact file names are looked up on the work drive when the map is built
+# (resolve_snow), by what each is called; until then these stand-ins name the Chernarus textures.
+SNOW_ROLES = (r"gravel|beach|sand|pebble|shore", r"dirt|mud|soil|ground", r"snow", r"snow", r"forest|needle|conifer|spruce",
+              r"rock|cliff|stone", r"concrete|asphalt|tarmac")
+GROUNDS["snow"] = dict(
+    layers=["cp_gravel", "cp_dirt", "cp_grass", "cp_grass_tall", "cp_conifer_common1", "cp_rock", "cp_concrete1"],
+    colors=np.array([(176, 174, 168),   # snowy shingle on the shore
+                     (148, 144, 138),   # frozen earth
+                     (232, 236, 240),   # snow
+                     (222, 228, 234),   # deep drifted snow
+                     (74, 88, 84),      # snowy conifer forest seen from above: dark crowns, snow between
+                     (104, 104, 108),   # dark rock
+                     (150, 150, 150)], dtype=np.float32),
+    beach=1.6, water=((112, 132, 140), (26, 44, 60)), resolved=False)
+# Northern: Livonia's grass, soil and conifer floor (greener and darker than Chernarus), Chernarus stone and gravel
+GROUNDS["northern"] = dict(
+    layers=["cp_gravel", "en_soil", "en_grass1", "en_grass2", "en_forest_con", "cp_rock", "cp_concrete1"],
+    colors=np.array([(120, 114, 96), (78, 66, 50), (58, 76, 42), (72, 84, 44), (34, 48, 30), (82, 80, 74), (96, 96, 94)],
+                    dtype=np.float32),
+    beach=1.6, water=((120, 136, 120), (26, 44, 60)))
 GROUND = {"name": "chernarus", "beach": 1.6, "water": GROUNDS["chernarus"]["water"]}
+PALETTE = None        # (biomes, 7, 3) when the map has more than one biome, else None
+LAST_BIO = None       # biome number of every pixel of the last ground picture painted, for a map with several
+SETS = []             # ground set names in biome order, when the map has more than one biome
+BIO_SET = []          # for each biome, which of SETS its ground is
+
+
+def _set_for_biome(b, multi=False):
+    """Ground set for a biome. Northern ground (Livonia's) is only used on maps with several biomes, so the
+    northern part looks different from the temperate part; a one-biome northern map keeps the ground it always had."""
+    if b in ("tropical", "snow"):
+        return b
+    return "northern" if (b == "northern" and multi) else "chernarus"
 
 
 def ground_for(spec):
     t = spec.get("terrain") or {}
     g = t.get("ground")
     if g not in GROUNDS:
-        g = "tropical" if t.get("biome") == "tropical" else "chernarus"
+        g = _set_for_biome(t.get("biome"))
     return g
+
+
+def resolve_snow(listing, log=lambda s: None):
+    """Picks Sakhal's ground textures for the snow set from the files in DZ\\surfaces_sakhal\\data\\terrain:
+    a texture counts when its .rvmat, _ca.paa and _nopx.paa are all there."""
+    names = sorted({f[:-6] for f in listing if f.endswith(".rvmat")
+                    and f[:-6] + "_ca.paa" in listing and f[:-6] + "_nopx.paa" in listing})
+    if not names:
+        log("WARNING: Sakhal's ground textures were not found on the work drive (DZ\\surfaces_sakhal\\data\\terrain), so the "
+            "snow ground uses Chernarus textures close up. Run Extract Game Data in DayZ Tools to fix this.")
+        return False
+    import re as _re
+    other = r"forest|rock|cliff|road|ice|dirt|mud|gravel|sand|concrete|asphalt"
+    plain_snow = sorted([n for n in names if "snow" in n and not _re.search(other, n)], key=len)
+    chosen = []
+    for i, rx in enumerate(SNOW_ROLES):
+        if i == 2:
+            pick = plain_snow[0] if plain_snow else None
+        elif i == 3:
+            pick = plain_snow[1] if len(plain_snow) > 1 else (plain_snow[0] if plain_snow else None)
+        else:
+            hits = sorted([n for n in names if _re.search(rx, n)], key=len)
+            pick = hits[0] if hits else None
+        chosen.append(pick)
+    base = GROUNDS["snow"]["layers"]
+    snow = chosen[2] or chosen[3]
+    out = [c or (snow if i in (2, 3, 4) and snow else base[i]) for i, c in enumerate(chosen)]
+    GROUNDS["snow"]["layers"] = out
+    GROUNDS["snow"]["resolved"] = True
+    log("Snow ground: Sakhal textures " + ", ".join(out))
+    return True
 
 
 def jungle_floor(spec):
@@ -57,12 +120,39 @@ def jungle_floor(spec):
 
 
 def use_ground(spec):
-    """Switches the ground set in place, so every part of the build (painting, tiles, config) uses the same one."""
+    """Switches the ground set in place, so every part of the build (painting, tiles, config) uses the same one.
+    A map with several biomes gets one set per biome, one after the other: ground kind k of biome b is layer
+    7 * b + k. COLORS stays the first (warmest) biome's colours; PALETTE has every biome's."""
+    global PALETTE
+    from . import nature as _nature
+    from . import ground as _ground
+    biomes = _nature.biome_list(spec) if _nature.gen2(spec) else []
+    if len(biomes) > 1:
+        per_biome = [_set_for_biome(b, multi=True) for b in biomes]
+        SETS[:] = list(dict.fromkeys(per_biome))            # each ground set once, even if two biomes share it
+        BIO_SET[:] = [SETS.index(nm) for nm in per_biome]
+        layers, pal = [], []
+        for nm in SETS:
+            g = GROUNDS[nm]
+            lay, col = list(g["layers"]), np.array(g["colors"], np.float32).copy()
+            for i, info in _ground.active(nm).items():
+                lay[i], col[i] = info["name"], info["color"]
+            layers += lay
+            pal.append(col)
+        LAYERS[:] = layers
+        PALETTE = np.stack(pal)
+        COLORS[:] = PALETTE[0]
+        g0 = GROUNDS[SETS[0]]
+        GROUND.update(name=SETS[0], beach=g0["beach"], water=g0["water"])
+        return "+".join(SETS)
+    SETS[:] = []
+    PALETTE = None
     name = ground_for(spec)
+    if name == "chernarus" and len(biomes) == 1 and biomes[0] == "snow":
+        name = "snow"
     g = GROUNDS[name]
     LAYERS[:] = g["layers"]
     COLORS[:] = g["colors"]
-    from . import ground as _ground
     for i, info in _ground.active(name).items():   # your own textures take the place of the stock ones
         LAYERS[i] = info["name"]
         COLORS[i] = info["color"]
@@ -71,9 +161,22 @@ def use_ground(spec):
 
 
 # when a 480 m tile has more than 4 surfaces, extras are swapped for the closest kept one
-FALLBACK = {GRAVEL: (DIRT, ROCK, GRASS), DIRT: (GRAVEL, GRASS, ROCK), GRASS: (TALL, FOREST, DIRT),
-            TALL: (GRASS, FOREST, DIRT), FOREST: (GRASS, TALL, DIRT), ROCK: (GRAVEL, DIRT, GRASS),
-            CONCRETE: (GRAVEL, DIRT, ROCK)}
+_FB = {GRAVEL: (DIRT, ROCK, GRASS), DIRT: (GRAVEL, GRASS, ROCK), GRASS: (TALL, FOREST, DIRT),
+       TALL: (GRASS, FOREST, DIRT), FOREST: (GRASS, TALL, DIRT), ROCK: (GRAVEL, DIRT, GRASS),
+       CONCRETE: (GRAVEL, DIRT, ROCK)}
+
+
+class _Fallback(dict):
+    """FALLBACK[i]: the layers to use instead of layer i, closest first. On a map with several biomes: the
+    similar kinds of ground of the same biome, then the same kind of ground in the neighbouring biomes."""
+    def __missing__(self, i):
+        b, k = divmod(int(i), 7)
+        nb = max(1, len(LAYERS) // 7)
+        out = tuple(7 * b + r for r in _FB[k]) + tuple(7 * o + k for o in sorted(range(nb), key=lambda o: abs(o - b)) if o != b)
+        return out
+
+
+FALLBACK = _Fallback()
 
 
 def _fields(h, spec):
@@ -92,7 +195,14 @@ def _fields(h, spec):
     nrm = np.dstack([-gx, gy, np.ones_like(h)])
     nrm /= np.linalg.norm(nrm, axis=2, keepdims=True)
     shade = np.clip((nrm * sun).sum(2), 0.2, 1.0).astype(np.float32)
-    return dict(h=h, slope=slope, forest=forest.astype(np.float32), meadow=mnoise, shade=shade)
+    out = dict(h=h, slope=slope, forest=forest.astype(np.float32), meadow=mnoise, shade=shade)
+    from . import nature as _nature
+    if _nature.gen2(spec):
+        # how far from water (sea, lakes, river), in metres: beach gravel only edges the water itself, so
+        # low ground further back (a river valley floor, a coastal flat) stays grass like on the real maps
+        from .noise import distance_cells
+        out["shore_m"] = distance_cells(h <= 0.0, max_d=int(np.clip(60.0 / cell, 2, 24))).astype(np.float32) * cell
+    return out
 
 
 def _clear_field(n, cell, locs):
@@ -425,6 +535,12 @@ def render(h, spec, locs, roads, px, log=print, want_classes=True, water_tint=Fa
         if _layout.FIELDS.get("density") is not None and _layout.FIELDS["density"].shape == h.shape:
             wild = _layout.FIELDS
     d_cols = np.clip(((np.arange(px) + 0.5) * mpp / size_m * 255).astype(int), 0, 255)
+    # several biomes: which one every pixel belongs to (kept for the ground-texture tiles, see export)
+    global LAST_BIO
+    from . import nature as _nature
+    LAST_BIO = _nature.biome_px(spec.get("_biomes"), px) if PALETTE is not None else None
+    if LAST_BIO is not None:          # biome number -> ground set number
+        LAST_BIO = np.asarray(BIO_SET, np.uint8)[np.minimum(LAST_BIO, len(BIO_SET) - 1)]
 
     def band(y0):
         y1 = min(px, y0 + B)
@@ -442,7 +558,10 @@ def render(h, spec, locs, roads, px, log=print, want_classes=True, water_tint=Fa
 
         c = np.full(hh.shape, GRASS, dtype=np.uint8)
         c[me + j * 0.5 > 0.68] = TALL
-        is_forest = (fo + j * 2.5 > 0) & (sl < 33) & (hh > beach + 0.9) & (cl < 0.5)
+        dry = hh > beach + 0.9
+        if "shore_m" in f:      # low valley floors grow trees too, as long as they are back from the water
+            dry = dry | ((hh > 0.3) & (upsample_band(f["shore_m"], rows_v, cols_u) > 45.0))
+        is_forest = (fo + j * 2.5 > 0) & (sl < 33) & dry & (cl < 0.5)
         c[is_forest] = FOREST
         if thin_field is not None:
             d_rows = np.clip(((size_m - (np.arange(y0, y1) + 0.5) * mpp) / size_m * 255).astype(int), 0, 255)
@@ -468,11 +587,15 @@ def render(h, spec, locs, roads, px, log=print, want_classes=True, water_tint=Fa
                 c[(upsample_band(wild["grass"], rows_v, cols_u) + j * 0.35 > 0.5) & (hh > beach + 0.6)] = GRASS
                 c[(upsample_band(wild["dirt"], rows_v, cols_u) + j * 0.35 > 0.5) & (hh > beach + 0.6)] = DIRT
         c[(sl + j * 12 > (34 if wild is not None else 44))] = ROCK       # cliffs and steep faces are bare rock
-        c[hh < beach + j * 1.6] = GRAVEL
+        if "shore_m" in f:
+            c[(hh < beach + j * 1.6) & (upsample_band(f["shore_m"], rows_v, cols_u) + j * 18.0 < 34.0)] = GRAVEL
+        else:
+            c[hh < beach + j * 1.6] = GRAVEL
         cls[y0:y1] = c
         forest_out[y0:y1] = np.where(is_forest, 255, 0) if wild is None else np.where(is_forest & (c != ROCK), np.clip(dn_ * 200.0, 1, 200), 0)
 
-        rgb = COLORS[c]
+        rgb = COLORS[c] if LAST_BIO is None else PALETTE[np.minimum(LAST_BIO[y0:y1], len(PALETTE) - 1), c]
+        rock_col = COLORS[ROCK] if LAST_BIO is None else PALETTE[np.minimum(LAST_BIO[y0:y1], len(PALETTE) - 1), ROCK]
         if wild is not None and wild.get("tone") is not None:
             # the island's colour drifts: deep wet green in the valleys, lighter and yellower on the high open ground
             tn = upsample_band(wild["tone"], rows_v, cols_u)[..., None]
@@ -480,7 +603,7 @@ def render(h, spec, locs, roads, px, log=print, want_classes=True, water_tint=Fa
                 + rgb * (hh <= beach + 0.6)[..., None]
         # steep ground that is not bare rock still shows some stone through the grass
         stony = np.clip((sl - 26.0) / 18.0, 0, 1)[..., None] * (c != ROCK)[..., None] * (hh > 2)[..., None]
-        rgb = rgb * (1 - 0.45 * stony) + COLORS[ROCK] * (0.45 * stony)
+        rgb = rgb * (1 - 0.45 * stony) + rock_col * (0.45 * stony)
         rgb = rgb * (0.82 + 0.36 * me[..., None]) * (0.5 + 0.62 * sh[..., None])
         rgb += g[..., None] * 10.0
         under = hh < 0.0

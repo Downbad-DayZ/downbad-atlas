@@ -110,7 +110,17 @@ def make_spec(profile, seed, skip=()):
         ruggedness=_pick(rng, profile["rugged"]),
         forest_percent=_pick(rng, profile["forest"]),
         river=bool(rng.random() < float(profile.get("river", 0.0))),
+        gen=2,
     )
+    if terrain["biome"] == "mixed":
+        # several biomes: two or three of the profile's other biomes, cold side drawn at random
+        pool = [b for b in profile["biomes"] if b not in ("mixed", "mods")] or ["temperate", "northern", "snow"]
+        if len(pool) < 2:
+            pool = sorted(set(pool) | {"northern", "snow"})
+        k = int(rng.integers(2, min(3, len(pool)) + 1))
+        terrain["biomes"] = [str(b) for b in rng.choice(pool, size=k, replace=False)]
+        terrain["biome"] = terrain["biomes"][0]
+        terrain["cold_side"] = str(rng.choice(["north", "north", "south", "east", "west"]))
     if terrain["style"] == "inland":
         terrain["land_percent"] = 100
     counts = {k: int(v) for k, v in profile["places"].items() if int(v) > 0}
@@ -248,6 +258,10 @@ def card(world, rep, profile, out_path, px=1100):
              "massif": "a central massif", "scattered": "scattered peaks", "plateau": "a high plateau",
              "lowland": "low country"}[t["mountains"]]
     line1 = f"{land}, {km:.1f} km, {hills}, {t['coast']} coast" + (", lakes and a river" if t.get("river") else "")
+    from .nature import biome_list
+    bl = biome_list(dict(terrain=t))
+    if bl != ["temperate"]:
+        line1 += ", " + " + ".join(b.replace("temperate", "temperate woods").replace("northern", "northern forest") for b in bl)
     kinds = {}
     for l in locs:
         if l.get("place"):
@@ -367,6 +381,8 @@ def build(folder, settings=None, log=print):
     from . import pipeline
     with open(os.path.join(folder, "spec.json"), encoding="utf-8") as f:
         spec = json.load(f)["spec"]
+    # cards drawn before land generator 2 were shown with the old land: build them with it, exactly as shown
+    spec.setdefault("terrain", {}).setdefault("gen", 1)
 
     if settings is None:
         from . import server as _srv

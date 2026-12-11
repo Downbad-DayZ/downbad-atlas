@@ -1940,8 +1940,19 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
     progress(0.5)
 
     # the little things between the places, before the forests so trees keep clear of them
+    from . import nature as _nature
+    v2 = _nature.gen2(spec) and isinstance(cls, np.ndarray)      # (a wipe check passes no ground map: places only)
+    if v2:
+        spec.setdefault("scatter_share", 1.0)          # as many little things as the real maps have
     if not land_only and (library.get("_scatter") or {}) and spec.get("scatter", True) is not False:
         place_scatter(objs, cat, occ, forest_mask, locs, spec, rng, log, library.get("_scatter"))
+    if v2:
+        # what real maps have between their places: wrecks along the roads, power lines beside them, rock
+        # breaking out of the steep ground. Before the forests, so the trees keep clear of all of it.
+        all_sites = list(locs) + [dict(x=o["x"], z=o["z"], radius=o["radius"]) for o in (spec.get("_own_sites") or [])]
+        _nature.road_wrecks(objs, cat, occ, roads, all_sites, spec, rng, log)
+        _nature.power_lines(objs, cat, occ, roads, all_sites, spec, rng, log)
+        _nature.natural_rocks(objs, cat, occ, spec, rng, log, all_sites)
 
     # 3. forests last, so trees keep clear of roads and buildings
     all_trees, all_bushes = [], []
@@ -1952,7 +1963,11 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
         all_trees = [m_ for m_ in all_trees if not ban_.search(m_["p"].lower())]
         all_bushes = [m_ for m_ in all_bushes if not ban_.search(m_["p"].lower())]
         objs.banned = ban_
-    plant_forests(objs, cat, occ, forest_mask, cls, spec, rng, log, m_trees, m_bushes, share, all_trees, all_bushes, locs=locs)
+    if v2:
+        _nature.plant(objs, cat, occ, forest_mask, cls, spec, rng, log, locs=locs, mod_trees=m_trees, mod_bushes=m_bushes,
+                      share=share, lib_trees=all_trees, lib_bushes=all_bushes)
+    else:
+        plant_forests(objs, cat, occ, forest_mask, cls, spec, rng, log, m_trees, m_bushes, share, all_trees, all_bushes, locs=locs)
     if spec.get("_wild"):       # palm and banana groves: neat rows on the farmland plots
         from . import layout as _layout
         kind_map = _layout.FIELDS.get("kind")

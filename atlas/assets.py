@@ -12,6 +12,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKIP_DIRS = {"proxy", "proxies", "data", "anims", "characters", "weapons", "gear", "vehicles", "ui", "sounds",
              "animals", "ai", "modulesdayz", "server", "worlds", "surfaces", "water", "clutter"}
+LIBRARY_FORMAT = 2     # 2: the game's car and truck wrecks (structures\\wrecks\\vehicles) are included
 VANILLA_TOPS = ("structures", "structures_bliss", "structures_sakhal", "structures_takistan",
                 "plants", "plants_bliss", "plants_sakhal", "plants_takistan",
                 "rocks", "rocks_bliss", "rocks_sakhal", "rocks_takistan")
@@ -172,7 +173,10 @@ def find_models(work_drive, extra_folders=()):
     wd = os.path.abspath(work_drive)
     for root, source in roots:
         for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [x for x in dirnames if x.lower() not in SKIP_DIRS]
+            # "vehicles" is skipped (drivable cars are not map objects) except under "wrecks", where the game
+            # keeps its burnt-out cars and trucks: those are scenery real maps use by the thousand
+            under_wrecks = os.path.basename(dirpath).lower() == "wrecks"
+            dirnames[:] = [x for x in dirnames if x.lower() not in SKIP_DIRS or (under_wrecks and x.lower() == "vehicles")]
             for fn in filenames:
                 if fn.lower().endswith(".p3d"):
                     full = os.path.join(dirpath, fn)
@@ -248,7 +252,7 @@ def scan(work_drive, extra_folders=(), log=print, progress=lambda f: None, out_d
             report.append(f"--- {rel}  known min/max/centre {known[rel]}")
             report.append(d[:640].hex())
             shown += 1
-    lib = dict(format=1, scanned=time.strftime("%Y-%m-%d %H:%M"), work_drive=work_drive, rule=rule,
+    lib = dict(format=LIBRARY_FORMAT, scanned=time.strftime("%Y-%m-%d %H:%M"), work_drive=work_drive, rule=rule,
                counts=cats, unsized=failed, models=models)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
@@ -263,10 +267,14 @@ def scan(work_drive, extra_folders=(), log=print, progress=lambda f: None, out_d
 
 
 def load(app_dir):
+    """The asset library, or None when there is none. One made by an older Atlas that missed models is marked
+    _stale: it is still used for the screens, and the next build scans again (about a minute)."""
     p = os.path.join(app_dir, "library", "asset_library.json")
     if os.path.isfile(p):
         try:
-            return json.load(open(p))
+            lib = json.load(open(p))
         except (OSError, ValueError):
             return None
+        lib["_stale"] = int(lib.get("format") or 1) < LIBRARY_FORMAT    # usable, but the next build scans again
+        return lib
     return None

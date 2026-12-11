@@ -9,7 +9,7 @@ import os
 import re
 import numpy as np
 from PIL import Image
-from .surface import LAYERS, FALLBACK, render
+from .surface import LAYERS, FALLBACK, GRASS, render
 from .wrp import write_wrp
 from .locations import TYPES
 
@@ -95,10 +95,19 @@ def check_layers(work_drive, log):
         log(f"WARNING: {base} not found, so ground textures could not be checked.")
         return set(range(len(LAYERS)))
     listing = {}
-    for dname in ("surfaces", "surfaces_bliss", "surfaces_takistan"):
+    for dname in ("surfaces", "surfaces_bliss", "surfaces_takistan", "surfaces_sakhal"):
         dd = os.path.join(work_drive, "DZ", dname, "data", "terrain")
         listing[dname] = {f.lower() for f in os.listdir(dd)} if os.path.isdir(dd) else set()
     LAYER_DIR.clear()
+    from . import surface as _surface
+    snow_at = [b for b, nm in enumerate(_surface.SETS) if nm == "snow"] or ([0] if _surface.GROUND.get("name") == "snow" else [])
+    if snow_at:
+        if not _surface.GROUNDS["snow"].get("resolved"):
+            _surface.resolve_snow(listing["surfaces_sakhal"], log)
+        for b in snow_at:              # the snow set's real Sakhal names, for this check and the rest of the build
+            for k, nm in enumerate(_surface.GROUNDS["snow"]["layers"]):
+                if 7 * b + k < len(LAYERS):
+                    LAYERS[7 * b + k] = nm
     from . import ground as _ground
     for i, name in enumerate(LAYERS):
         if name in _ground.NAMES:   # your own texture: its files travel with the map
@@ -148,11 +157,15 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
     log("Painting ground textures and satellite image at 1 m per pixel...")
     sat, cls, forest = render(h, spec, locs, roads, size_m, log=log, want_classes=True)
     progress(0.35)
+    # the ground textures laid in the tiles: on a map with several biomes, kind k of biome b is layer 7 * b + k.
+    # cls itself stays the kind of ground (0..6), which is what the planting needs.
+    from . import surface as _surf
+    mat = cls if _surf.LAST_BIO is None else (cls.astype(np.uint8) + 7 * _surf.LAST_BIO).astype(np.uint8)
     if usable_layers is not None and len(usable_layers) < len(LAYERS):
         for i in range(len(LAYERS)):
             if i not in usable_layers:
                 rep = next((r for r in FALLBACK[i] if r in usable_layers), 0)
-                cls[cls == i] = rep
+                mat[mat == i] = rep
 
     nt = int(math.ceil(size_m / PITCH))
     tex_cell = 30.0 if size_m == 15360 else TEX_CELL  # keeps the ground-texture grid a power of two (512 across)
@@ -171,7 +184,7 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
 
     def tile(t):
         ty, tx = t
-        c = _crop(cls, tx, ty)
+        c = _crop(mat, tx, ty)
         counts = np.bincount(c.ravel(), minlength=len(LAYERS))
         # the base layer always holds slot 0 (as in Bohemia's sample), plus the three most common others
         present = [int(i) for i in np.argsort(-counts) if counts[i] > 0 and i != 0]
@@ -271,6 +284,22 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
     mid = (128 + rng.normal(0, 7, (1024, 1024))).clip(90, 170).astype(np.uint8)
     Image.fromarray(np.dstack([mid, mid, mid, np.full_like(mid, 255)]), "RGBA").save(os.path.join(d_data, f"{cls_name}_middlesat_mco.tga"))
     out = np.zeros((1024, 1024, 4), np.uint8); out[...] = (120, 126, 112, 255)
+    if int((spec.get("terrain") or {}).get("gen", 1) or 1) >= 2:
+        # Beyond the map edge the game keeps drawing ground. It is coloured like the land along this map's
+        # own border (so the join cannot be seen from a distance) and textured with this map's grass, and
+        # terrain synth is switched on so it rolls on as hills, the way Bitterroot and PNW do it.
+        b = max(8, sat.shape[0] // 40)
+        rim = np.concatenate([sat[:b].reshape(-1, 3), sat[-b:].reshape(-1, 3), sat[:, :b].reshape(-1, 3), sat[:, -b:].reshape(-1, 3)])
+        lum = rim.astype(np.float32).mean(1)
+        green = rim[(rim[:, 1].astype(int) >= rim[:, 2].astype(int)) & (lum > 25)]
+        col = np.median(green if len(green) > 100 else sat[::7, ::7].reshape(-1, 3), axis=0).astype(np.uint8)
+        out[..., :3] = col
+        edge_biome = 0
+        if _surf.LAST_BIO is not None:
+            lb = _surf.LAST_BIO
+            rim_b = np.concatenate([lb[:b].ravel(), lb[-b:].ravel(), lb[:, :b].ravel(), lb[:, -b:].ravel()])
+            edge_biome = int(np.bincount(rim_b).argmax())
+        spec["_outside"] = dict(layer=LAYERS[7 * edge_biome + GRASS], color=[int(c) for c in col])
     Image.fromarray(out, "RGBA").save(os.path.join(d_data, f"{cls_name}_outsidesat_co.tga"))
     gn = np.zeros((512, 512, 4), np.uint8); gn[...] = (127, 127, 0, 255)
     Image.fromarray(gn, "RGBA").save(os.path.join(d_data, f"{cls_name}_global_nohq.tga"))
@@ -297,7 +326,7 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
     small.save(os.path.join(d_data, f"{cls_name}_satmap_co.png"), compress_level=3)
     del sat_im, built, small
     legend = [(127, 127, 127), (150, 110, 60), (172, 211, 115), (255, 240, 76), (0, 255, 255), (0, 0, 0), (255, 0, 255)]
-    Image.fromarray(np.array(legend, np.uint8)[cls]).save(os.path.join(d_src, "mask.png"), compress_level=3)
+    Image.fromarray(np.array(legend, np.uint8)[cls % 7]).save(os.path.join(d_src, "mask.png"), compress_level=3)
     Image.fromarray(forest).save(os.path.join(d_src, "forest_zones.png"), compress_level=3)
     if _COVER is not None:
         Image.fromarray(_COVER).save(os.path.join(d_src, "cover.png"), compress_level=3)
@@ -317,7 +346,8 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
     from . import ground as _ground
     _ground.write_files(d_data, prefix, [nm for nm in LAYERS if nm in _ground.NAMES], log)
     clean = [{k: v for k, v in l.items() if not k.startswith("_")} for l in locs]
-    project = dict(format=1, spec=spec, class_name=cls_name, prefix=prefix, locations=clean, roads=roads)
+    saved = {k: v for k, v in spec.items() if k != "_biomes"}      # worked out again from the land on every build
+    project = dict(format=1, spec=saved, class_name=cls_name, prefix=prefix, locations=clean, roads=roads)
     with open(os.path.join(d_src, "project.json"), "w") as f:
         json.dump(project, f, indent=1)
     progress(0.9)
@@ -570,6 +600,9 @@ def _write_world_config(d_world, cls_name, prefix, spec, locs, h, navmesh=None, 
     needs = '"DZ_Data", "DZ_Surfaces", "DZ_Surfaces_Bliss", "DZ_Worlds_Chernarusplus_World"'
     clutter = _ground.clutter_config()
     clutter_decl = ""
+    _out = spec.get("_outside")
+    outside_synth = "true" if _out else "false"
+    outside_base = layer_base(_out["layer"], prefix, upper=True) if _out else "DZ\\surfaces\\data\\terrain\\cp_gravel"
     cfg = f"""// Generated by DownBad Atlas. Edit the map in the app, not here: this file is rewritten on every build.
 // The world inherits from ChernarusPlus, as working community terrains do, so it picks up every setting
 // the current game version expects (sky, lighting, weather, sound, clutter). Only map-specific values are set here.
@@ -629,13 +662,13 @@ class CfgPatches
 		class OutsideTerrain
 		{{
 			satellite = "{prefix}\\data\\{cls_name}_outsidesat_co.paa";
-			enableTerrainSynth = false;
+			enableTerrainSynth = {outside_synth};
 			class Layers
 			{{
 				class Layer0
 				{{
-					nopx = "DZ\\surfaces\\data\\terrain\\cp_gravel_nopx.paa";
-					texture = "DZ\\surfaces\\data\\terrain\\cp_gravel_ca.paa";
+					nopx = "{outside_base}_nopx.paa";
+					texture = "{outside_base}_ca.paa";
 				}};
 			}};
 		}};

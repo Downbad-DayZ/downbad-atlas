@@ -407,7 +407,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/wipe/profiles":
             from . import wipe
             return self._send(dict(profiles=wipe.profiles(), shapes=list(terrain.STYLES), mountains=list(terrain.MOUNTAINS),
-                                   coasts=list(terrain.COASTS), biomes=list(pipeline.BIOMES)))
+                                   coasts=list(terrain.COASTS), biomes=list(pipeline.BIOMES) + ["mixed"]))
         if path == "/api/wipe/list":
             from . import wipe
             prof = parse_qs(urlparse(self.path).query).get("profile", [""])[0]

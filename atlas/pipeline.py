@@ -12,10 +12,10 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.13.1"
+VERSION = "1.14.0"
 
 
-BIOMES = ("temperate", "northern", "tropical", "dry", "mods")
+BIOMES = ("temperate", "northern", "tropical", "dry", "snow", "mods")
 
 
 def detect_biome(text):
@@ -26,7 +26,9 @@ def detect_biome(text):
         return "tropical"
     if _re.search(r"desert|arid|savann|dry |dusty|mediterranean|steppe", t):
         return "dry"
-    if _re.search(r"arctic|northern|taiga|boreal|snow|siberia|nordic|pine forest", t):
+    if _re.search(r"winter|snow|frozen|arctic|sakhal|tundra|glacier", t):
+        return "snow"
+    if _re.search(r"northern|taiga|boreal|siberia|nordic|pine forest", t):
         return "northern"
     return "temperate"
 
@@ -64,8 +66,23 @@ def clean_spec(spec):
     s["copy_real"] = (spec.get("copy_real", False) is True) and not s["land_only"]
     if s["terrain"].get("biome") not in BIOMES:
         s["terrain"]["biome"] = detect_biome(str(spec.get("prompt") or ""))
+    # several biomes in one map (land generator 2): the list, warmest first; the first is also "biome"
+    bl = s["terrain"].get("biomes")
+    if isinstance(bl, (list, tuple)):
+        from .nature import COLD
+        bl = sorted({b for b in bl if b in COLD}, key=lambda b: COLD[b])
+        if len(bl) > 1:
+            s["terrain"]["biomes"] = bl
+        else:
+            s["terrain"].pop("biomes", None)
+            if bl:
+                s["terrain"]["biome"] = bl[0]
     if s["terrain"].get("ground") not in ("chernarus", "tropical"):
         s["terrain"].pop("ground", None)  # not chosen: follows the forest type
+    # Which land generator: maps saved before generator 2 carry gen 1 (saved_spec sets it), so they rebuild
+    # with exactly the land they had; everything new gets the land shaped like real maps.
+    if s["terrain"].get("gen") not in (1, 2):
+        s["terrain"]["gen"] = 2
     if s["terrain"].get("style") not in terrain.STYLES:
         s["terrain"]["style"] = "island"
     for k_, ok_, d_ in (("coast", terrain.COASTS, "normal"), ("mountains", terrain.MOUNTAINS, "rolling"), ("beaches", terrain.BEACHES, "normal")):
@@ -243,7 +260,9 @@ def make_world(spec, log=print):
         t = _m.radians(float(pl.get("turn", 0.0)))
         l["exits"] = [[round(l["x"] + ex * _m.cos(t) + ez * _m.sin(t), 1), round(l["z"] - ex * _m.sin(t) + ez * _m.cos(t), 1)] for ex, ez in place.get("exits", [])]
     terrain.blend_places(h, spec["size_m"] / h.shape[0], locs)
-    terrain.settle_sites(h, spec["size_m"] / h.shape[0], locs, terrain.max_slope_deg(spec.get("terrain", {})), log)
+    _t = spec.get("terrain", {})
+    terrain.settle_sites(h, spec["size_m"] / h.shape[0], locs, terrain.max_slope_deg(_t), log,
+                         skirt_deg=22.0 if int(_t.get("gen", 1) or 1) >= 2 else None)
     terrain.apply_cuts(h, spec["size_m"], spec.get("cuts") or [], log)
     terrain.apply_paint(h, spec, log)   # areas painted flat and highways drawn by hand in Architect
     if spec.get("wild"):
@@ -283,6 +302,8 @@ def make_world(spec, log=print):
     own = _places.as_sites(spec, h.shape[0])
     spec["_own_sites"] = own
     rds = roads.build_roads(h, locs + own, spec["size_m"], log)      # the road network reaches your builds too
+    from . import nature as _nature
+    spec["_biomes"] = _nature.biome_field(h, spec)      # several biomes: where each one is
     from .populate import _smooth_line
     for r_ in rds:   # the line the pieces will follow is the line the road bed is graded along
         if len(r_["points"]) >= 3:
@@ -597,6 +618,7 @@ def saved_spec(settings, cls, ground=None):
         if w and "x" in w and "z" in w and not l.get("pin"):
             l["pin"] = [float(w["x"]), float(w["z"])]
     sp.setdefault("terrain", {})
+    sp["terrain"].setdefault("gen", 1)   # built before generator 2 existed: keep its land exactly as it was
     if ground in ("chernarus", "tropical"):
         sp["terrain"]["ground"] = ground
     sp["regenerate_locations"] = False   # the team's location files are left alone
@@ -712,9 +734,12 @@ def run_build(spec, settings, job):
                     "properly until this map has its own pathing file; the Guide's \"AI pathing\" steps make one.")
         app_dir = _dirs.DATA_DIR
         library = assets.load(app_dir)
-        if library is None and on_windows:
-            # first build on this PC: without the list of the game's trees, rocks and buildings the map comes out bare
-            job.log("First build: scanning the game's trees, rocks and buildings (about a minute, once)...")
+        if (library is None or library.get("_stale")) and on_windows:
+            # first build on this PC: without the list of the game's trees, rocks and buildings the map comes out bare.
+            # An older list is scanned again once, since it missed models (the game's car wrecks).
+            job.log("Scanning the game's trees, rocks and buildings (about a minute, once)..." if library is None else
+                    "Scanning the game's models again: this version of Atlas also uses the game's car and truck wrecks "
+                    "(about a minute, once)...")
             try:
                 folders = [f.strip() for f in (settings.get("asset_folders") or "").replace(";", "\n").split("\n")
                            if f.strip() and os.path.isdir(f.strip())]
