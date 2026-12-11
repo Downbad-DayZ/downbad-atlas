@@ -647,7 +647,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def remote_loop():
     """Lets a helper drive Atlas through files in the remote folder: drop command.json, read status.json.
-    Commands: {"do": "harvest"} | {"do": "build", "prompt": "...", "seed": 5, "spec": {...}} | {"do": "play"}."""
+    Commands: {"do": "harvest"} | {"do": "build", "prompt": "...", "seed": 5, "spec": {...}} | {"do": "play"}
+    | {"do": "build_given", "name": "SelvaRail"} (a map designed outside Atlas, see pipeline.given_world)."""
     import time
     d = os.path.join(APP_DIR, "remote")
     os.makedirs(d, exist_ok=True)
@@ -678,6 +679,32 @@ def remote_loop():
                     spec = pipeline.clean_spec(spec)
                     spec["regenerate_locations"] = True
                     JOB.lines = [f"[remote] plan notes: {'; '.join(notes)}"]
+                    _run_job(pipeline.run_build, spec, st, JOB)
+                elif do == "build_given":
+                    # a map designed outside Atlas: settings from projects/<name>/given.json, land and objects beside it.
+                    # "like" copies another built map's land settings (forest, ground, biome) so it looks like that map.
+                    st = load_settings()
+                    cls = pipeline.export.class_name(str(cmd.get("name") or ""))
+                    with open(pipeline.given_files(cls)[2], encoding="utf-8") as f:
+                        g = json.load(f)
+                    base = pipeline.default_spec()
+                    like = str(g.get("like") or "")
+                    if like:
+                        try:
+                            old = pipeline.saved_spec(st, like)
+                            base["terrain"].update(old.get("terrain") or {})
+                            for k in ("seed", "size_m", "no_trees", "rock_scale"):
+                                if k in old:
+                                    base[k] = old[k]
+                        except Exception as e:
+                            note = f"could not read the settings of {like}: {e}"
+                    base["terrain"].update(g.get("terrain") or {})
+                    for k, v in (g.get("spec") or {}).items():
+                        base[k] = v
+                    base.update(name=str(g.get("name") or cmd.get("name")), given_land=True, land_only=True, locations=[])
+                    base.pop("wild", None)
+                    spec = pipeline.clean_spec(base)
+                    JOB.lines = [f"[remote] building {spec['name']} from given land and objects"]
                     _run_job(pipeline.run_build, spec, st, JOB)
                 elif do == "restart":
                     # start a fresh copy of Atlas (so updated program files are loaded) and end this one

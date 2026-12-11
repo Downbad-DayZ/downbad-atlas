@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.15.0"
+VERSION = "1.16.0"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "snow", "mods")
@@ -54,6 +54,8 @@ def clean_spec(spec):
     s["seed"] = int(s.get("seed") or 1)
     s["name"] = (str(s.get("name") or "New Map").strip() or "New Map")[:40]
     s["regenerate_locations"] = bool(spec.get("regenerate_locations"))
+    if spec.get("given_land") is True:      # land and objects made outside Atlas, built exactly as given
+        s["given_land"] = True
     for k in ("wild", "site_scale", "rock_scale", "retire", "lakes", "relief", "plan_seed", "no_trees", "mountain_height"):      # the island plan and its dials
         if k in spec:
             s[k] = spec[k]
@@ -243,8 +245,46 @@ def fit_copied_ground(h, spec, locs, log=print):
     return terrain.fit_to_pieces(h, spec["size_m"] / h.shape[0], pts, log=log)
 
 
+def given_files(cls):
+    """Where a map made outside Atlas keeps its land and its objects (see given_world)."""
+    return (os.path.join(_dirs.DATA_DIR, "Terrain", cls + "_given.npy"),
+            os.path.join(_dirs.DATA_DIR, "projects", cls, "given_objects.json"),
+            os.path.join(_dirs.DATA_DIR, "projects", cls, "given.json"))
+
+
+def given_world(spec, log=print):
+    """A map whose land and objects were designed outside Atlas (the new map designer): the heights are used exactly
+    as given, nothing is generated or levelled, and the objects are placed exactly as given. Atlas still grows the
+    forest, paints the ground and writes the map, the mission and the mod."""
+    cls = export.class_name(spec.get("name") or "")
+    hf, of, _ = given_files(cls)
+    if not os.path.isfile(hf):
+        raise RuntimeError(f"The land for this map is missing: {hf}")
+    h = np.load(hf).astype(np.float32)
+    if h.shape != (spec["grid"], spec["grid"]):
+        raise RuntimeError(f"The land in {hf} is {h.shape[0]} x {h.shape[1]} heights; this map needs {spec['grid']} x {spec['grid']}.")
+    objs, clear, paint = [], [], []
+    if os.path.isfile(of):
+        with open(of, encoding="utf-8") as fh:
+            g = json.load(fh)
+        objs = [o for o in g.get("objects") or [] if o.get("model")]
+        clear = [tuple(float(v) for v in c[:3]) for c in g.get("clear") or [] if len(c) >= 3]
+        paint = [(str(m[0]), float(m[1]), float(m[2]), float(m[3]), -1) for m in g.get("paint") or [] if len(m) >= 4]
+    spec["_given_objects"] = objs
+    spec["_clear"] = list(spec.get("_clear") or []) + clear
+    spec["paint"] = [m for m in (spec.get("paint") or []) if not (len(m) > 4 and m[4] == -1)] + paint
+    spec["_locs"], spec["_own_sites"] = [], []
+    from . import nature as _nature
+    spec["_biomes"] = _nature.biome_field(h, spec)
+    log(f"Given land: {h.shape[0]} x {h.shape[1]} heights used exactly as made ({float(h.min()):.0f} to {float(h.max()):.0f} m). "
+        f"{len(objs):,} objects placed exactly as made, {len(clear):,} areas kept clear of trees, {len(paint):,} ground marks.")
+    return h, [], []
+
+
 def make_world(spec, log=print):
     """Heights with every location placed and levelled, plus roads."""
+    if spec.get("given_land"):
+        return given_world(spec, log)
     from . import region as _region
     if not _region.active(spec):
         assign_places(spec)

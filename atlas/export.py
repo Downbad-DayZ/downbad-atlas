@@ -250,6 +250,13 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
             _edits.fit_land(h, spec["size_m"], ed["pavement"], log)
         world_objects, object_report = _populate(h, spec, locs, roads, forest, cls, library, locations_dir, regenerate, log, mods)
         world_objects = list(world_objects) + ed["objects"]
+        given = spec.get("_given_objects") or []
+        if given:        # objects designed outside Atlas: placed exactly as given, height included
+            world_objects += [(_edits.matrix((float(o["x"]), float(o["y"]), float(o["z"])),
+                                             (float(o.get("yaw") or 0), float(o.get("pitch") or 0), float(o.get("roll") or 0)),
+                                             float(o.get("scale") or 1.0)), str(o["model"]).lower().replace("/", "\\").lstrip("\\"))
+                              for o in given]
+            log(f"Given objects: {len(given):,} placed exactly as designed.")
         spec["_edit_clear"], spec["_edit_deleted"] = [], []
         server_objects = ed["server"]
     else:
@@ -347,7 +354,7 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
     _ground.write_files(d_data, prefix, [nm for nm in LAYERS if nm in _ground.NAMES], log)
     clean = [{k: v for k, v in l.items() if not k.startswith("_")} for l in locs]
     # grids worked out again from the land on every build are not saved
-    saved = {k: v for k, v in spec.items() if k not in ("_biomes", "_region", "_wetmask")}
+    saved = {k: v for k, v in spec.items() if k not in ("_biomes", "_region", "_wetmask", "_given_objects", "_clear")}
     project = dict(format=1, spec=saved, class_name=cls_name, prefix=prefix, locations=clean, roads=roads)
     with open(os.path.join(d_src, "project.json"), "w") as f:
         json.dump(project, f, indent=1)
