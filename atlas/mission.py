@@ -536,9 +536,40 @@ def animals(mission_dir, template, land, sites, rng):
     return made
 
 
+def add_pack_loot(mission_dir, buildings, log=lambda m: None):
+    """Buildings from DownBad model packs bring their own loot places: they are added to the mission's
+    mapgroupproto.xml, so the economy knows them. Returns the number of groups added."""
+    from . import packs as _packs
+    used = {str(b[0]).replace("/", "\\").split("\\")[0].lower() for b in buildings or []} & set(_packs.tops())
+    path = os.path.join(mission_dir, "mapgroupproto.xml")
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as f:
+            text = f.read()
+    except OSError:
+        return 0
+    have = {m.lower() for m in re.findall(r'<group name="([^"]+)"', text)}
+    add = []
+    for top in sorted(used):
+        for block in re.findall(r"<group\b.*?</group>", _packs.loot(top), re.S):
+            name = re.search(r'name="([^"]+)"', block)
+            if name and name.group(1).lower() not in have:
+                add.append("\t\t" + block.strip())
+                have.add(name.group(1).lower())
+    if not add or "</prototype>" not in text:
+        return 0
+    i = text.rindex("</prototype>")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text[:i] + "\n".join(add) + "\n" + text[i:])
+    log(f"Loot places added for {len(add)} DownBad pack buildings.")
+    return len(add)
+
+
 def building_groups(path, template, buildings):
     """mapgrouppos.xml: every building on the map that the economy knows how to put loot in."""
-    with open(os.path.join(template, "mapgroupproto.xml"), encoding="utf-8", errors="ignore") as f:
+    proto = os.path.join(os.path.dirname(path), "mapgroupproto.xml")
+    if not os.path.isfile(proto):
+        proto = os.path.join(template, "mapgroupproto.xml")
+    with open(proto, encoding="utf-8", errors="ignore") as f:
         known = {m.lower(): m for m in re.findall(r'<group name="([^"]+)"', f.read())}
     n = 0
     with open(path, "w", encoding="utf-8", newline="\n") as f:
@@ -645,6 +676,7 @@ def write_server_mission(out_dir, cls, name, version, h, size_m, lots, locs, roa
     n_zed = infected(os.path.join(d, "env", "zombie_territories.xml"), sites, events)
     herds = animals(d, template, land, sites, rng)
     area_flags(os.path.join(d, "areaflags.map"), land, sites, high_bump=region)
+    add_pack_loot(d, buildings, log)
     n_build = building_groups(os.path.join(d, "mapgrouppos.xml"), template, buildings)
     for f in ("mapgroupcluster.xml", "mapgroupcluster01.xml", "mapgroupcluster02.xml", "mapgroupcluster03.xml", "mapgroupcluster04.xml", "mapgroupdirt.xml"):
         with open(os.path.join(d, f), "w", encoding="utf-8", newline="\n") as fh:

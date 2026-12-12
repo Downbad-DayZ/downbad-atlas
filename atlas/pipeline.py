@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.16.0"
+VERSION = "1.17.0"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "snow", "mods")
@@ -876,7 +876,7 @@ def run_build(spec, settings, job):
             extra = []
             for top in proj.get("packs") or []:   # ready-made DownBad models used on this map (dead palms)
                 from . import packs as _packs
-                nfiles = _packs.write(top, os.path.join(mod, "Addons"), proj["class_name"], job.log)
+                nfiles = _packs.write(top, os.path.join(mod, "Addons"), proj["class_name"], job.log, paths=paths)
                 job.log(f"Added the DownBad model pack '{top}' ({nfiles} files) to the map's own mod.")
             if proj.get("addons"):
                 from . import unpack
