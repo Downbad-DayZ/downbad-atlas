@@ -161,9 +161,10 @@ def use_ground(spec):
 
 
 # when a 480 m tile has more than 4 surfaces, extras are swapped for the closest kept one
-_FB = {GRAVEL: (DIRT, ROCK, GRASS), DIRT: (GRAVEL, GRASS, ROCK), GRASS: (TALL, FOREST, DIRT),
-       TALL: (GRASS, FOREST, DIRT), FOREST: (GRASS, TALL, DIRT), ROCK: (GRAVEL, DIRT, GRASS),
-       CONCRETE: (GRAVEL, DIRT, ROCK)}
+# (soil and concrete never fall back to sand first: on the tropical set GRAVEL is beach sand)
+_FB = {GRAVEL: (DIRT, ROCK, GRASS), DIRT: (GRASS, ROCK, GRAVEL), GRASS: (TALL, FOREST, DIRT),
+       TALL: (GRASS, FOREST, DIRT), FOREST: (GRASS, TALL, DIRT), ROCK: (DIRT, GRASS, GRAVEL),
+       CONCRETE: (DIRT, ROCK, GRASS)}
 
 
 class _Fallback(dict):

@@ -186,10 +186,12 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
         ty, tx = t
         c = _crop(mat, tx, ty)
         counts = np.bincount(c.ravel(), minlength=len(LAYERS))
-        # the base layer always holds slot 0 (as in Bohemia's sample), plus the three most common others
-        present = [int(i) for i in np.argsort(-counts) if counts[i] > 0 and i != 0]
-        keep = [0] + sorted(present[:3])
-        for extra in present[3:]:
+        # the four commonest grounds of this tile, whatever they are. (It used to keep layer 0 - beach sand on the
+        # tropical set - in every tile whether it had any or not, so in a town tile of grass, tall grass and jungle
+        # floor every painted soil or concrete mark lost its slot and came out as sand.)
+        present = [int(i) for i in np.argsort(-counts, kind="stable") if counts[i] > 0]
+        keep = sorted(present[:4]) or [0]
+        for extra in present[4:]:
             rep = next((r for r in FALLBACK[extra] if r in keep), keep[0])
             c = np.where(c == extra, rep, c)
         lut = np.zeros((len(LAYERS), 4), dtype=np.uint8)
@@ -204,7 +206,7 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
         rv = f"p_{tx:03d}-{ty:03d}_" + "_".join(f"l{l:02d}" for l in keep) + ".rvmat"
         with open(os.path.join(d_layers, rv), "w", newline="") as f:
             f.write(_rvmat(prefix, tx, ty, keep, size_m))
-        return rv, len(present) > 3
+        return rv, len(present) > 4
 
     # tiles are independent, so several are written at once (image packing does not hold Python up)
     with ThreadPoolExecutor(max_workers=max(1, min(8, (os.cpu_count() or 2)))) as ex:
