@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.18.0"
+VERSION = "1.19.0"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "snow", "mods")
@@ -281,7 +281,47 @@ def given_world(spec, log=print):
     return h, [], []
 
 
+def kept_land_file(cls):
+    """A map's kept land: heights saved exactly as they must be built (row 0 at the north edge, like the other land
+    files). NaN where Atlas may shape the land itself. See apply_kept_land."""
+    return os.path.join(_dirs.DATA_DIR, "Terrain", cls + "_keep.npy")
+
+
+def apply_kept_land(h, spec, log=print):
+    """Last step of every build: where the map has kept land, the land is exactly that, whatever the steps before
+    did (lots levelled, roads graded, earth causeways, sculpting). So an update can never shift the ground that a
+    team built its edits on, and nothing changes but what was changed on purpose."""
+    cls = export.class_name(spec.get("name") or "")
+    f = kept_land_file(cls)
+    if not os.path.isfile(f):
+        return False
+    try:
+        k = np.load(f).astype(np.float32)
+    except (OSError, ValueError) as e:
+        log(f"WARNING: the kept land {f} could not be read ({e}); the land was built without it.")
+        return False
+    if k.shape != h.shape:
+        log(f"WARNING: the kept land in {f} is {k.shape[0]} x {k.shape[1]} heights but this map has {h.shape[0]} x {h.shape[1]}; "
+            "it was not used.")
+        return False
+    use = np.isfinite(k)
+    if not use.any():
+        return False
+    moved = float(np.abs(np.where(use, k - h, 0.0)).max())
+    h[use] = k[use]
+    log(f"Kept land: {int(use.sum()):,} of {h.size:,} heights built exactly as saved "
+        f"(the build had moved them by up to {moved:.2f} m; that is undone).")
+    return True
+
+
 def make_world(spec, log=print):
+    """Heights with every location placed and levelled, plus roads; kept land last (see apply_kept_land)."""
+    h, locs, rds = _make_world(spec, log)
+    apply_kept_land(h, spec, log)
+    return h, locs, rds
+
+
+def _make_world(spec, log=print):
     """Heights with every location placed and levelled, plus roads."""
     if spec.get("given_land"):
         return given_world(spec, log)
