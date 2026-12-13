@@ -13,6 +13,23 @@ from . import appdirs as _dirs
 
 EDITS_DIR = os.path.join(_dirs.DATA_DIR, "Edits")
 NO_CLEAR = ("\\clutter\\", "decal", "\\roads\\parts\\", "garbage_ground", "l_plane")   # flat or tiny: trees unaffected
+PLANT_DIRS = ("\\plants", "\\trees\\", "\\tree\\", "\\bushes\\", "\\bush\\", "\\palms\\")
+PLANT_CLEAR = 1.5       # a tree, bush or palm in an edit only keeps the forest off its own trunk
+
+
+def is_plant(model):
+    """A tree, bush or palm: the map's forest grows right up to it, as it would round any other tree."""
+    m = model.lower().replace("/", "\\")
+    if any(k in m for k in PLANT_DIRS):
+        return True
+    stem = m.rsplit("\\", 1)[-1]
+    return stem[:2] in ("t_", "b_") and stem.endswith(".p3d")
+
+
+def clear_radius(model, size, sc):
+    if is_plant(model):
+        return PLANT_CLEAR
+    return float(np.clip(0.5 * size.get(model, 5.0) * (sc or 1.0) * 0.9, 1.5, 30.0))
 
 
 def read_dze(path):
@@ -552,8 +569,7 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
             ready.append((model, pos, ori, sc, f"{base}#{n_obj}", exact, a))
             baked += 1
             if not any(k in model for k in NO_CLEAR):
-                r = float(np.clip(0.5 * size.get(model, 5.0) * (sc or 1.0) * 0.9, 1.5, 30.0))
-                out["clear"].append((float(pos[0]), float(pos[2]), r))
+                out["clear"].append((float(pos[0]), float(pos[2]), clear_radius(model, size, sc)))
         if ground and follow:
             seen = {}
             for model, pos, ori, sc, _id, exact, _a in ready:
@@ -657,7 +673,7 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
         out["objects"].append((matrix(pos, (float(i.get("yaw") or 0.0), 0.0, 0.0), sc), model))
         mine += 1
         if not any(k in model for k in NO_CLEAR):
-            out["clear"].append((pos[0], pos[2], float(np.clip(0.5 * size.get(model, 5.0) * sc * 0.9, 1.5, 30.0))))
+            out["clear"].append((pos[0], pos[2], clear_radius(model, size, sc)))
     if mine:
         out["files"] += 1
         log(f"Studio: {mine:,} objects you placed are built into the map.")
