@@ -26,6 +26,30 @@ def is_plant(model):
     return stem[:2] in ("t_", "b_") and stem.endswith(".p3d")
 
 
+def clear_discs(model, pos, yaw, sc, size, reach=None, box=None):
+    """Discs (x, z, r) the map's forest keeps out of for one edit object. A building with known bounds gets its
+    footprint rectangle (grown by a metre) covered with discs, wherever its centre point sits: big halls whose
+    model starts far to one side of its centre point, and anything longer than 60 m, are covered end to end."""
+    if is_plant(model) or not box or model not in box:
+        return [(float(pos[0]), float(pos[2]), clear_radius(model, size, sc, reach))]
+    (x0, z0), (x1, z1) = box[model]
+    s_ = float(sc or 1.0)
+    x0, x1, z0, z1 = x0 * s_ - 1.0, x1 * s_ + 1.0, z0 * s_ - 1.0, z1 * s_ + 1.0
+    t = math.radians(float(yaw or 0.0))
+    ca, sa = math.cos(t), math.sin(t)
+    w, d = x1 - x0, z1 - z0
+    nu, nw = max(1, int(math.ceil(w / 12.0))), max(1, int(math.ceil(d / 12.0)))
+    cu, cw = w / nu, d / nw
+    r = 0.5 * math.hypot(cu, cw) + 0.25
+    out = []
+    for a in range(nu):
+        for b in range(nw):
+            u = x0 + (a + 0.5) * cu
+            v = z0 + (b + 0.5) * cw
+            out.append((float(pos[0] + u * ca + v * sa), float(pos[2] - u * sa + v * ca), float(r)))
+    return out
+
+
 def clear_radius(model, size, sc, reach=None):
     """How far the map's forest keeps off an edit object. A building's circle reaches its farthest corner plus
     a metre, so no tree grows through a corner of a long house; a tree only keeps the forest off its trunk."""
@@ -504,12 +528,13 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
                     models.append(m)
     except Exception as e:      # sizes are a help, never a reason to fail a build
         log(f"Note: pack sizes could not be read ({e}).")
-    by_stem, size, tall, top, reach = {}, {}, {}, {}, {}
+    by_stem, size, tall, top, reach, box = {}, {}, {}, {}, {}, {}
     for m in models:
         p = str(m.get("p", "")).lower()
         by_stem.setdefault(p.split("\\")[-1][:-4], p)
         try:
             size[p] = max(m["max"][0] - m["min"][0], m["max"][2] - m["min"][2])
+            box[p] = ((float(m["min"][0]), float(m["min"][2])), (float(m["max"][0]), float(m["max"][2])))
             reach[p] = float(np.hypot(max(abs(m["min"][0]), abs(m["max"][0])), max(abs(m["min"][2]), abs(m["max"][2]))))
             tall[p] = m["max"][1] - m["min"][1]
             top[p] = m["max"][1]
@@ -585,7 +610,7 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
             ready.append((model, pos, ori, sc, f"{base}#{n_obj}", exact, a))
             baked += 1
             if not any(k in model for k in NO_CLEAR):
-                out["clear"].append((float(pos[0]), float(pos[2]), clear_radius(model, size, sc, reach)))
+                out["clear"].extend(clear_discs(model, pos, ori[0], sc, size, reach, box))
         if ground and follow:
             seen = {}
             for model, pos, ori, sc, _id, exact, _a in ready:
@@ -689,7 +714,7 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
         out["objects"].append((matrix(pos, (float(i.get("yaw") or 0.0), 0.0, 0.0), sc), model))
         mine += 1
         if not any(k in model for k in NO_CLEAR):
-            out["clear"].append((pos[0], pos[2], clear_radius(model, size, sc, reach)))
+            out["clear"].extend(clear_discs(model, pos, float(i.get("yaw") or 0.0), sc, size, reach, box))
     if mine:
         out["files"] += 1
         log(f"Studio: {mine:,} objects you placed are built into the map.")
