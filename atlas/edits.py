@@ -26,9 +26,13 @@ def is_plant(model):
     return stem[:2] in ("t_", "b_") and stem.endswith(".p3d")
 
 
-def clear_radius(model, size, sc):
+def clear_radius(model, size, sc, reach=None):
+    """How far the map's forest keeps off an edit object. A building's circle reaches its farthest corner plus
+    a metre, so no tree grows through a corner of a long house; a tree only keeps the forest off its trunk."""
     if is_plant(model):
         return PLANT_CLEAR
+    if reach and model in reach:
+        return float(np.clip(reach[model] * (sc or 1.0) + 1.0, 1.5, 30.0))
     return float(np.clip(0.5 * size.get(model, 5.0) * (sc or 1.0) * 0.9, 1.5, 30.0))
 
 
@@ -488,13 +492,25 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
     out = dict(objects=[], clear=[], deleted=[], server=[], files=0, ids=[], yaws=[], pavement=[])
     changes = overrides(cls)
     changed = removed = 0
-    models = (library or {}).get("models") or []
-    by_stem, size, tall, top = {}, {}, {}, {}
+    models = list((library or {}).get("models") or [])
+    # DownBad's own packs (DB_Tropical houses...) travel inside the map, not in the game's library: their
+    # pack.json has the sizes, so the forest keeps clear of a whole house, not a 5 m guess
+    try:
+        from . import packs as _packs
+        have = {str(m.get("p", "")).lower() for m in models}
+        for _top in _packs.tops():
+            for m in _packs.models(_top):
+                if str(m.get("p", "")).lower() not in have:
+                    models.append(m)
+    except Exception as e:      # sizes are a help, never a reason to fail a build
+        log(f"Note: pack sizes could not be read ({e}).")
+    by_stem, size, tall, top, reach = {}, {}, {}, {}, {}
     for m in models:
         p = str(m.get("p", "")).lower()
         by_stem.setdefault(p.split("\\")[-1][:-4], p)
         try:
             size[p] = max(m["max"][0] - m["min"][0], m["max"][2] - m["min"][2])
+            reach[p] = float(np.hypot(max(abs(m["min"][0]), abs(m["max"][0])), max(abs(m["min"][2]), abs(m["max"][2]))))
             tall[p] = m["max"][1] - m["min"][1]
             top[p] = m["max"][1]
         except (KeyError, TypeError, IndexError):
@@ -569,7 +585,7 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
             ready.append((model, pos, ori, sc, f"{base}#{n_obj}", exact, a))
             baked += 1
             if not any(k in model for k in NO_CLEAR):
-                out["clear"].append((float(pos[0]), float(pos[2]), clear_radius(model, size, sc)))
+                out["clear"].append((float(pos[0]), float(pos[2]), clear_radius(model, size, sc, reach)))
         if ground and follow:
             seen = {}
             for model, pos, ori, sc, _id, exact, _a in ready:
@@ -673,7 +689,7 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
         out["objects"].append((matrix(pos, (float(i.get("yaw") or 0.0), 0.0, 0.0), sc), model))
         mine += 1
         if not any(k in model for k in NO_CLEAR):
-            out["clear"].append((pos[0], pos[2], clear_radius(model, size, sc)))
+            out["clear"].append((pos[0], pos[2], clear_radius(model, size, sc, reach)))
     if mine:
         out["files"] += 1
         log(f"Studio: {mine:,} objects you placed are built into the map.")
