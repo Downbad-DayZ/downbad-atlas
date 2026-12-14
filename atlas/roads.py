@@ -105,7 +105,7 @@ RANK = {"city": 0, "town": 1, "airfield": 2, "port": 2, "industrial": 3, "milita
         "castle": 5, "military_fob": 5, "camp": 6}
 
 
-def build_roads(h, locs, size_m, log=print):
+def build_roads(h, locs, size_m, log=print, lakes=None, streams=None):
     """Returns a list of roads: {a, b, kind, road, points:[[x,z],...]} in world metres.
 
     The network is laid out the way a real one grows. One highway runs the length of the land, past the cities and
@@ -122,6 +122,10 @@ def build_roads(h, locs, size_m, log=print):
     slope = box_blur(slope_deg(hc, cc), 1)
     cost = 1.0 + (slope / 7.0) ** 2
     cost = np.where(hc < 0.6, 60.0 + np.clip(-hc, 0, 40), cost)  # water: only as a last resort (bridge)
+    if lakes is not None and lakes.shape == h.shape:      # lakes in the hills: roads go round them
+        cost = np.where(lakes[::step, ::step][:m, :m], 400.0, cost)
+    if streams is not None and streams.shape == h.shape:  # streams: crossed where needed, never followed
+        cost = np.where(streams[::step, ::step][:m, :m], cost + 12.0, cost)
     # A place that brings its own streets (copied from a finished map, or one of your own builds) is not somewhere
     # a connecting road should wander through: crossing it costs a lot, except right at the ends of its own roads.
     yy_, xx_ = np.mgrid[0:m, 0:m]
@@ -131,10 +135,17 @@ def build_roads(h, locs, size_m, log=print):
     for l in locs:
         if l.get("exits") and l.get("radius"):
             dear = np.where(np.hypot(wx_ - l["x"], wz_ - l["z"]) < 0.9 * float(l["radius"]), 7.0, dear)
+    for l in locs:     # building spots: a road goes to its own spot, never across another one
+        if str(l.get("id", "")).startswith("Y") and l.get("own"):
+            d_ = np.hypot(wx_ - l["x"], wz_ - l["z"])
+            r_ = float(l.get("radius") or 40)
+            dear = np.where(d_ < r_ * 1.1, 9.0, np.where(d_ < r_ + 90.0, np.maximum(dear, 3.5), dear))
     for l in locs:
         for ex, ez in (l.get("exits") or []):
             dear = np.where(np.hypot(wx_ - ex, wz_ - ez) < 45.0, 1.0, dear)
     cost = cost * dear
+    edge_c = np.minimum.reduce([xx_, yy_, m - 1 - xx_, m - 1 - yy_]) * cc    # keep off the very edge of the map
+    cost = cost * np.where(edge_c < 200.0, 1.0 + 4.0 * (1.0 - edge_c / 200.0), 1.0)
     roads = []
     road_cells = np.zeros((m, m), dtype=bool)
 

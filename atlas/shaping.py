@@ -103,6 +103,14 @@ def find_spots(h, spec, log=lambda s: None):
         grown = nb
     rng = np.random.default_rng(int(spec.get("seed", 1)) + 6151)
     ok = land & (sea_d > r + 40) & (sl < 14.0)
+    # never in or beside a lake or stream (a lake bed is flat, so it would otherwise be a favourite)
+    wet = spec.get("_wetmask")
+    if wet is not None and wet.shape == h.shape and wet.any():
+        from PIL import Image as _Im, ImageFilter as _IF
+        wc = wet[::step, ::step][:m, :m]
+        grow = int((r + 30.0) / cc) * 2 + 1
+        wc = np.asarray(_Im.fromarray((wc * 255).astype(np.uint8)).filter(_IF.MaxFilter(min(grow | 1, 41)))) > 0
+        ok &= ~wc
     edge = int(max(r + 30.0, 250.0) / cc) + 1            # never right at the edge of the map
     ok[:edge] = ok[-edge:] = False
     ok[:, :edge] = ok[:, -edge:] = False
@@ -127,8 +135,14 @@ def find_spots(h, spec, log=lambda s: None):
             continue
         taken.append((x, z))
         spots.append(dict(x=round(x, 1), z=round(z, 1), r=r, hand=False))
+    def dry(x, z):
+        if wet is None or wet.shape != h.shape:
+            return True
+        i_, j_ = int(np.clip(x / cell, 0, n - 1)), int(np.clip((size_m - z) / cell, 0, n - 1))
+        return not wet[max(0, j_ - 2):j_ + 3, max(0, i_ - 2):i_ + 3].any()
+
     for x, z in added:
-        if 0 < x < size_m and 0 < z < size_m:
+        if 0 < x < size_m and 0 < z < size_m and dry(x, z):
             spots.append(dict(x=round(x, 1), z=round(z, 1), r=r, hand=True))
     spots.sort(key=lambda s: (-s["z"], s["x"]))      # numbered north to south, west to east
     for k, s in enumerate(spots):

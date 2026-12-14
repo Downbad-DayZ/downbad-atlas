@@ -680,7 +680,7 @@ def render(h, spec, locs, roads, px, log=print, want_classes=True, water_tint=Fa
             sat, cls, forest_out = _from_photo(photo, sat, cls, forest_out, h, clear, spec, px)
             photo_used = True
 
-    _paint_water(sat, cls, forest_out, h, spec, px)
+    _paint_water(sat, cls, forest_out, h, spec, px, preview=water_tint)
     # man-made paint: roads, pads, runway
     sat_im = Image.fromarray(sat)
     cls_im = Image.fromarray(cls)
@@ -753,7 +753,7 @@ def render(h, spec, locs, roads, px, log=print, want_classes=True, water_tint=Fa
     return sat, (cls if want_classes else None), forest_out
 
 
-def _paint_water(sat, cls, forest_out, h, spec, px):
+def _paint_water(sat, cls, forest_out, h, spec, px, preview=False):
     """Mountain lakes and streams from the region plan, as they look from above: water over the lake bed up to
     the lake's level, a thin line of water along each stream, muddy ground under both."""
     lakes = spec.get("_lakes_hi") or []
@@ -764,6 +764,8 @@ def _paint_water(sat, cls, forest_out, h, spec, px):
     n = h.shape[0]
     mpp = size_m / px
     wcol = np.array(GROUND["water"][0], np.float32) * 0.85 + np.array((20, 40, 52), np.float32) * 0.15
+    if preview:   # the app's picture shows water in the same blue as the sea
+        wcol = np.array((60, 112, 138), np.float32)
     for lk in lakes:
         r = lk["r"] * 1.5
         x0, x1 = int(max(0, (lk["x"] - r) / mpp)), int(min(px, (lk["x"] + r) / mpp))
@@ -787,7 +789,7 @@ def _paint_water(sat, cls, forest_out, h, spec, px):
         d = ImageDraw.Draw(im)
         cm = Image.fromarray(cls)
         dc = ImageDraw.Draw(cm)
-        w = max(2, int(round(6.0 / mpp)))
+        w = max(3 if preview else 2, int(round(6.0 / mpp)))
         for st in streams:
             pts = [(x / mpp, (size_m - z) / mpp) for x, z in st["points"]]
             dc.line(pts, fill=int(DIRT), width=w + max(2, int(4 / mpp)))

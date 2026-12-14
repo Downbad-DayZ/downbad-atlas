@@ -47,6 +47,11 @@ h2{margin:0;font:600 12px var(--head);letter-spacing:.14em;color:var(--mute)}
 .slider{display:flex;flex-direction:column;gap:4px}
 .slider .row{display:flex;justify-content:space-between;font-size:13px}
 .slider output{font-family:var(--mono);color:var(--acc2)}
+.hint{margin:-2px 0 0;font-size:12px;line-height:1.4;color:var(--mute)}
+.slider .hint{margin:0}
+.slider+.slider{margin-top:10px}
+.surprise{display:flex;align-items:center;gap:8px;justify-content:center;width:100%;height:38px;border-radius:9px;border:1px dashed #3A443F;background:transparent;color:var(--soft);font-weight:600;font-size:13px}
+.surprise:hover{border-color:var(--acc);color:var(--acc2)}
 input[type=range]{width:100%;accent-color:var(--acc);margin:0;height:22px}
 .toggle{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .toggle .t{display:flex;flex-direction:column;gap:2px}
@@ -135,7 +140,9 @@ footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:w
   <section>
     <h2>1 · STYLE</h2>
     <div class="presets" id="presets"></div>
-    <div class="lab">Climates on this map <small>· pick 1 to 5, warmest goes south</small></div>
+    <button type="button" class="surprise" id="surprise" title="Random settings and a random seed. Map size and your building spots stay as they are."><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 7h3l9 10h6M3 17h3l3-3.4M15 7h6M18 4l3 3-3 3M18 14l3 3-3 3"/></svg>Surprise me</button>
+    <div class="lab">Climate</div>
+    <p class="hint">Pick one, or several to mix them across the map (warmer ones end up in the south).</p>
     <div class="chips" id="climates"></div>
     <p class="note" id="climNote" hidden></p>
   </section>
@@ -143,39 +150,43 @@ footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:w
   <section>
     <h2>2 · SIZE AND SHAPE</h2>
     <div class="lab">Map size</div>
-    <div class="seg" id="size" style="grid-template-columns:repeat(5,minmax(0,1fr))"></div>
+    <div class="seg" id="size" style="grid-template-columns:repeat(5,minmax(0,1fr))"></div><p class="hint" id="hint-size"></p>
     <div class="lab">Landform</div>
-    <div class="seg" id="style" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div>
+    <div class="seg" id="style" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div><p class="hint" id="hint-style"></p>
     <div class="lab">Coastline</div>
-    <div class="seg" id="coast" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div>
+    <div class="seg" id="coast" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div><p class="hint" id="hint-coast"></p>
     <div class="lab">Beaches</div>
-    <div class="seg" id="beaches" style="grid-template-columns:repeat(3,minmax(0,1fr))"></div>
-    <div class="toggle"><div class="t"><span class="lab">Fine terrain detail</span><small id="fineSub">Heights every 5 m instead of 10 m (up to 10 km maps)</small></div><button class="switch" role="switch" id="fine" aria-label="Fine terrain detail"><i></i></button></div>
+    <div class="seg" id="beaches" style="grid-template-columns:repeat(3,minmax(0,1fr))"></div><p class="hint" id="hint-beaches"></p>
+    <div class="toggle"><div class="t"><span class="lab">Fine terrain detail</span><small id="fineSub">Twice the height detail for sharper hills and banks. Slower to build; maps up to 10 km.</small></div><button class="switch" role="switch" id="fine" aria-label="Fine terrain detail"><i></i></button></div>
   </section>
 
   <section>
     <h2>3 · TERRAIN</h2>
     <div class="lab">Mountain layout</div>
-    <div class="seg" id="mountains" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div>
+    <div class="seg" id="mountains" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div><p class="hint" id="hint-mountains"></p>
     <div id="terrainSliders"></div>
+    <p class="note" id="terrainNote" hidden></p>
   </section>
 
   <section>
     <h2>4 · WATER</h2>
-    <div class="toggle"><div class="t"><span class="lab">Main river</span><small>One big river from the hills to the sea, with lakes along it</small></div><button class="switch" role="switch" id="river" aria-label="Main river"><i></i></button></div>
+    <div class="toggle"><div class="t"><span class="lab">Main river</span><small>One big river across the map from coast to coast, widening into lakes on the way</small></div><button class="switch" role="switch" id="river" aria-label="Main river"><i></i></button></div>
     <div id="waterSliders"></div>
+    <div class="lab">Lake size</div>
+    <div class="seg" id="lakeSize" style="grid-template-columns:repeat(3,minmax(0,1fr))"></div>
+    <p class="note" id="waterNote" hidden></p>
   </section>
 
   <section>
     <h2>5 · GROUND AND TREES</h2>
     <div class="lab">Ground textures</div>
-    <div class="seg" id="ground" style="grid-template-columns:repeat(3,minmax(0,1fr))"></div>
+    <div class="seg" id="ground" style="grid-template-columns:repeat(3,minmax(0,1fr))"></div><p class="hint" id="hint-ground"></p>
     <div class="grounds" id="groundChips"></div>
     <div id="forestSliders"></div>
     <div class="lab">Tree mix</div>
     <div class="mix" id="mix"></div>
     <div class="mixlab" id="mixlab"></div>
-    <div class="toggle"><div class="t"><span class="lab">Trees and bushes</span><small>Off gives bare land, for planting by hand</small></div><button class="switch" role="switch" id="trees" aria-label="Trees and bushes"><i></i></button></div>
+    <div class="toggle"><div class="t"><span class="lab">Trees and bushes</span><small>Off gives bare land, for planting your own</small></div><button class="switch" role="switch" id="trees" aria-label="Trees and bushes"><i></i></button></div>
     <div class="toggle"><div class="t"><span class="lab">Rocks and boulders</span><small>Cliffs and stones on steep ground</small></div><button class="switch" role="switch" id="rocks" aria-label="Rocks and boulders"><i></i></button></div>
   </section>
 
@@ -185,9 +196,10 @@ footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:w
     <div id="spotsPanel" hidden style="display:flex;flex-direction:column;gap:10px">
       <div id="spotSliders"></div>
       <div class="lab">Spot size</div>
-      <div class="seg" id="spotSize" style="grid-template-columns:repeat(3,minmax(0,1fr))"></div>
+      <div class="seg" id="spotSize" style="grid-template-columns:repeat(3,minmax(0,1fr))"></div><p class="hint" id="hint-spotSize"></p>
       <div class="toggle"><div class="t"><span class="lab">Road routes</span><small>Bare, levelled road beds joining the spots, ready for your own roads</small></div><button class="switch" role="switch" id="spotRoads" aria-label="Road routes"><i></i></button></div>
       <p class="note" style="margin:0">On the map: click a yellow X to remove it, click open land to add one.</p>
+      <p class="note" id="spotNote" hidden style="margin:0"></p>
       <button class="ghost" id="spotsReset">Undo all added and removed spots</button>
     </div>
   </section>
@@ -243,14 +255,14 @@ footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:w
 <footer>
   <div class="fl">
     <label class="fl small" for="name">Name <input class="field" id="name" value="New Map" maxlength="40" style="width:170px;font-family:Inter,system-ui,sans-serif"></label>
-    <label class="fl small" for="seed">Seed <input class="field" id="seed" inputmode="numeric" style="width:100px"></label>
-    <button class="iconbtn" id="dice" aria-label="New random seed" title="New random seed"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/><circle cx="16" cy="16" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg></button>
+    <label class="fl small" for="seed" title="The same seed and settings always give the same map. Change it for a different map with the same settings.">Seed <input class="field" id="seed" inputmode="numeric" style="width:100px"></label>
+    <button class="iconbtn" id="dice" aria-label="New random seed" title="New random seed: same settings, a different map"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/><circle cx="16" cy="16" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg></button>
     <button class="ghost" id="copyCode" title="Copy a code that rebuilds these exact settings">Copy map code</button>
-    <button class="ghost" id="pasteCode">Use a code…</button>
+    <button class="ghost" id="pasteCode" title="Paste a map code someone shared to load their exact settings">Use a code…</button>
   </div>
   <div class="fl">
-    <button class="ghost" id="openOut">Output folder</button>
-    <button class="play" id="playBtn" disabled>Play</button>
+    <button class="ghost" id="openOut" title="Open the folder your finished maps are saved in">Output folder</button>
+    <button class="play" id="playBtn" disabled title="Start DayZ offline on the map you last built">Play</button>
     <button class="go" id="buildBtn">BUILD MAP</button>
   </div>
 </footer>
@@ -306,14 +318,26 @@ const COASTS = [['smooth', 'Smooth'], ['normal', 'Normal'], ['rugged', 'Rugged']
 const BEACHES = [['narrow', 'Narrow'], ['normal', 'Normal'], ['wide', 'Wide']];
 const MOUNTS = [['rolling', 'Rolling'], ['spine', 'Spine'], ['edge', 'Edge'], ['massif', 'Massif'], ['scattered', 'Scattered'], ['plateau', 'Plateau'], ['lowland', 'Lowland']];
 const GROUNDS = [['auto', 'Match climate'], ['chernarus', 'Chernarus'], ['tropical', 'Tropical']];
+const HINTS = {
+  size: { 2560: 'About 6.5 km² of map. Quick to build, good for testing or a small PvP map.', 5120: 'About 26 km². A compact map, like a slice of Chernarus.', 10240: 'About 105 km². Room for a full server map.', 15360: 'About 236 km², the size of Chernarus.', 20480: 'About 420 km². Very large: long builds and a big download for players.' },
+  style: { island: 'One island with sea all round.', coastal: 'Land with a long coast on one side and the map edge on the others, like Chernarus.', inland: 'All land, no sea, like Livonia. Water comes from rivers and lakes.', archipelago: 'Several islands of different sizes.', peninsula: 'A long arm of land reaching out into the sea.', twin: 'Two large islands facing each other across a strait.', bay: 'Land curving around a big sheltered bay.' },
+  coast: { smooth: 'Long, gentle shorelines.', normal: 'Some coves and headlands.', rugged: 'Broken coast with many coves, points and small islets.', fjords: 'Deep, narrow inlets cutting far into the land.' },
+  beaches: { narrow: 'A thin strip of sand, land rises quickly.', normal: 'Beaches like Chernarus.', wide: 'Broad, flat beaches and dunes.' },
+  mountains: { rolling: 'Hills all over, nothing too steep.', spine: 'One long mountain ridge down the middle.', edge: 'Mountains along the edge of the map, lower land toward the coast.', massif: 'One big mountain block with valleys around it.', scattered: 'Separate hills and peaks dotted around.', plateau: 'High, flat tableland with steep sides.', lowland: 'Mostly flat, low land with gentle rises.' },
+  ground: { auto: 'Ground textures follow the climate you picked.', chernarus: 'Chernarus grass, forest floor, rock and beach everywhere.', tropical: 'Jungle floor, bright grass and pale sand.' },
+  spotSize: { small: 'About 45 m across: a cabin or small camp.', medium: 'About 80 m across: a few buildings or a compound.', large: 'About 130 m across: a base, an airstrip end or a small town.' },
+  brush: { raise: 'Push the ground up into hills and ridges.', lower: 'Dig the ground down: valleys, bowls, channels.', flatten: 'Level the ground to the height where you start dragging.', smooth: 'Soften bumps and sharp edges.' },
+  layer: { terrain: 'How the map will look from above.', height: 'Heights only: low ground green, high ground grey and white.' },
+  lakeSize: { small: 'Ponds and small mountain lakes.', medium: 'Lakes a few hundred metres long.', large: 'Big lakes, up to about a kilometre.' },
+};
 const CLIMATES = [['tropical', 'Tropical'], ['dry', 'Desert'], ['temperate', 'Temperate'], ['northern', 'Northern'], ['snow', 'Snow']];
 const PRESETS = [
-  { id: 'chernarus', name: 'Chernarus', sub: 'Temperate', c: ['#5C703E', '#2E4628', '#787468'], set: { clim: ['temperate'], style: 'coastal', coast: 'normal', beaches: 'normal', mountains: 'rolling', land: 60, height: 380, rugged: 5, forest: 45, spread: 4, ground: 'chernarus', river: true, streams: 3, lakes: 2 } },
-  { id: 'livonia', name: 'Livonia', sub: 'Northern', c: ['#4E6436', '#24381F', '#8A7F5E'], set: { clim: ['northern'], style: 'inland', coast: 'smooth', beaches: 'narrow', mountains: 'rolling', land: 100, height: 260, rugged: 4, forest: 60, spread: 3, ground: 'chernarus', river: true, streams: 4, lakes: 5 } },
-  { id: 'sakhal', name: 'Sakhal', sub: 'Snow · DLC', c: ['#DDE3E6', '#3F5560', '#7D8A8E'], set: { clim: ['snow'], style: 'island', coast: 'rugged', beaches: 'narrow', mountains: 'massif', land: 55, height: 700, rugged: 7, forest: 25, spread: 5, ground: 'auto', river: false, streams: 4, lakes: 3 } },
-  { id: 'desert', name: 'Desert', sub: 'Nasdara · DLC', c: ['#D6C08C', '#A0805A', '#6E7A48'], set: { clim: ['dry'], style: 'inland', coast: 'smooth', beaches: 'wide', mountains: 'scattered', land: 100, height: 420, rugged: 6, forest: 10, spread: 7, ground: 'auto', river: false, streams: 2, lakes: 0 } },
-  { id: 'tropical', name: 'Tropical', sub: 'Jungle · mods', c: ['#3F7A3A', '#1E4A24', '#C9B47E'], set: { clim: ['tropical'], style: 'island', coast: 'rugged', beaches: 'wide', mountains: 'spine', land: 50, height: 600, rugged: 6, forest: 70, spread: 2, ground: 'tropical', river: true, streams: 5, lakes: 1 } },
-  { id: 'islands', name: 'Islands', sub: 'Many small', c: ['#2E5A62', '#5C703E', '#C9B47E'], set: { clim: ['temperate'], style: 'archipelago', coast: 'rugged', beaches: 'wide', mountains: 'scattered', land: 40, height: 280, rugged: 5, forest: 40, spread: 4, ground: 'auto', river: false, streams: 1, lakes: 0 } },
+  { id: 'chernarus', name: 'Chernarus', sub: 'Temperate', c: ['#5C703E', '#2E4628', '#787468'], set: { clim: ['temperate'], style: 'coastal', coast: 'normal', beaches: 'normal', mountains: 'rolling', land: 60, height: 380, rugged: 5, forest: 45, spread: 4, ground: 'chernarus', river: true, streams: 3, lakes: 2, lakeSize: 'medium' } },
+  { id: 'livonia', name: 'Livonia', sub: 'Northern', c: ['#4E6436', '#24381F', '#8A7F5E'], set: { clim: ['northern'], style: 'inland', coast: 'smooth', beaches: 'narrow', mountains: 'rolling', land: 100, height: 260, rugged: 4, forest: 60, spread: 3, ground: 'chernarus', river: true, streams: 4, lakes: 5, lakeSize: 'medium' } },
+  { id: 'sakhal', name: 'Sakhal', sub: 'Snow · DLC', c: ['#DDE3E6', '#3F5560', '#7D8A8E'], set: { clim: ['snow'], style: 'island', coast: 'rugged', beaches: 'narrow', mountains: 'massif', land: 55, height: 700, rugged: 7, forest: 25, spread: 5, ground: 'auto', river: false, streams: 4, lakes: 3, lakeSize: 'small' } },
+  { id: 'desert', name: 'Desert', sub: 'Nasdara · DLC', c: ['#D6C08C', '#A0805A', '#6E7A48'], set: { clim: ['dry'], style: 'inland', coast: 'smooth', beaches: 'wide', mountains: 'scattered', land: 100, height: 420, rugged: 6, forest: 10, spread: 7, ground: 'auto', river: false, streams: 2, lakes: 0, lakeSize: 'small' } },
+  { id: 'tropical', name: 'Tropical', sub: 'Jungle · mods', c: ['#3F7A3A', '#1E4A24', '#C9B47E'], set: { clim: ['tropical'], style: 'island', coast: 'rugged', beaches: 'wide', mountains: 'spine', land: 50, height: 600, rugged: 6, forest: 70, spread: 2, ground: 'tropical', river: true, streams: 5, lakes: 1, lakeSize: 'small' } },
+  { id: 'islands', name: 'Islands', sub: 'Many small', c: ['#2E5A62', '#5C703E', '#C9B47E'], set: { clim: ['temperate'], style: 'archipelago', coast: 'rugged', beaches: 'wide', mountains: 'scattered', land: 40, height: 280, rugged: 5, forest: 40, spread: 4, ground: 'auto', river: false, streams: 1, lakes: 0, lakeSize: 'small' } },
 ];
 const GROUND_SWATCH = {
   temperate: [['Meadow', '#6E8446'], ['Forest floor', '#3E4A2A'], ['Rock', '#7A776C'], ['Beach', '#C2AF84']],
@@ -332,15 +356,16 @@ const TREE_MIX = {
 
 const S = { preset: 'chernarus', clim: ['temperate'], size: 5120, style: 'coastal', coast: 'normal', beaches: 'normal', fine: false,
   mountains: 'rolling', land: 60, height: 380, rugged: 5, rocksAmt: 1.0, river: true, streams: 3, lakes: 2,
-  ground: 'chernarus', forest: 45, spread: 4, trees: true, rocks: true, mods: false, layer: 'terrain', view: 'map',
+  ground: 'chernarus', forest: 45, spread: 4, lakeSize: 'medium', trees: true, rocks: true, mods: false, layer: 'terrain', view: 'map',
   spotsOn: false, spotCount: 10, spotSize: 'medium', spotRoads: false, removed: [], added: [], sculpt: [], brush: 'raise', bSize: 150, bStr: 5, seed: 1 + Math.floor(Math.random() * 99998), name: 'New Map' };
 let STATUS = null, LAST = null, BUILT = null;
 
 function seg(el, opts, key, onPick) {
   el.innerHTML = '';
+  const hn = $('hint-' + key); if (hn && HINTS[key]) hn.textContent = HINTS[key][S[key]] || '';
   for (const [v, l] of opts) {
     const b = document.createElement('button');
-    b.type = 'button'; b.textContent = l; b.title = l; b.setAttribute('aria-pressed', String(S[key] === v));
+    b.type = 'button'; b.textContent = l; b.title = (HINTS[key] && HINTS[key][v]) || l; b.setAttribute('aria-pressed', String(S[key] === v));
     b.onclick = () => { S[key] = v; if (onPick) onPick(v); render(); changed(); };
     el.appendChild(b);
   }
@@ -349,9 +374,9 @@ function sw(id, key) {
   const b = $(id); b.setAttribute('aria-checked', String(!!S[key]));
   b.onclick = () => { S[key] = !S[key]; render(); changed(); };
 }
-function slider(host, key, label, min, max, step, fmt, sub) {
+function slider(host, key, label, min, max, step, fmt, help) {
   const w = document.createElement('label'); w.className = 'slider';
-  w.innerHTML = `<span class="row"><span>${label}${sub ? ` <small class="small">${sub}</small>` : ''}</span><output></output></span><input type="range" min="${min}" max="${max}" step="${step}">`;
+  w.innerHTML = `<span class="row"><span>${label}</span><output></output></span><input type="range" min="${min}" max="${max}" step="${step}">${help ? `<span class="hint">${help}</span>` : ''}`;
   const inp = w.querySelector('input'), out = w.querySelector('output');
   inp.value = S[key]; out.textContent = fmt(S[key]);
   inp.oninput = () => { S[key] = Number(inp.value); out.textContent = fmt(S[key]); changed(); };
@@ -360,15 +385,15 @@ function slider(host, key, label, min, max, step, fmt, sub) {
 }
 const SL = [];
 function buildSliders() {
-  SL.push(slider($('terrainSliders'), 'land', 'Land coverage', 10, 100, 1, (v) => v + '%'));
-  SL.push(slider($('terrainSliders'), 'height', 'Highest peak', 60, 1200, 10, (v) => v + ' m'));
-  SL.push(slider($('terrainSliders'), 'rugged', 'Ruggedness', 0, 10, 1, (v) => v + ' / 10'));
-  SL.push(slider($('terrainSliders'), 'rocksAmt', 'Rock outcrops', 0, 2, 0.1, (v) => v === 0 ? 'None' : v < 0.7 ? 'Few' : v <= 1.3 ? 'Normal' : 'Many'));
-  SL.push(slider($('waterSliders'), 'streams', 'Streams', 0, 12, 1, (v) => String(v)));
-  SL.push(slider($('waterSliders'), 'lakes', 'Lakes in the hills', 0, 12, 1, (v) => String(v)));
-  SL.push(slider($('forestSliders'), 'forest', 'Forest cover', 0, 90, 1, (v) => v + '%'));
-  SL.push(slider($('forestSliders'), 'spread', 'Tree spread', 0, 10, 1, (v) => v === 0 ? 'Solid woods' : v <= 3 ? 'A little' : v <= 6 ? 'Spread out' : 'Scattered wide'));
-  SL.push(slider($('spotSliders'), 'spotCount', 'How many', 0, 40, 1, (v) => String(v)));
+  SL.push(slider($('terrainSliders'), 'land', 'Land coverage', 10, 100, 1, (v) => v + '%', 'How much of the map is land. The rest is sea.'));
+  SL.push(slider($('terrainSliders'), 'height', 'Highest peak', 60, 1200, 10, (v) => v + ' m', 'How tall the tallest mountain is above the sea.'));
+  SL.push(slider($('terrainSliders'), 'rugged', 'Ruggedness', 0, 10, 1, (v) => v + ' / 10', 'Low: smooth, rounded hills. High: rough, broken ground and gullies.'));
+  SL.push(slider($('terrainSliders'), 'rocksAmt', 'Rock outcrops', 0, 2, 0.1, (v) => v === 0 ? 'None' : v < 0.7 ? 'Few' : v <= 1.3 ? 'Normal' : 'Many', 'Bare rock showing on steep slopes and cliffs.'));
+  SL.push(slider($('waterSliders'), 'streams', 'Streams', 0, 12, 1, (v) => v ? String(v) : 'None', 'Small streams running downhill to the sea, a lake or off the map.'));
+  SL.push(slider($('waterSliders'), 'lakes', 'Lakes', 0, 12, 1, (v) => v ? String(v) : 'None', 'Lakes in hollows in the hills, with real water in the game.'));
+  SL.push(slider($('forestSliders'), 'forest', 'Forest cover', 0, 90, 1, (v) => v + '%', 'How much of the land is woods.'));
+  SL.push(slider($('forestSliders'), 'spread', 'Tree spread', 0, 10, 1, (v) => v === 0 ? 'Solid woods' : v <= 3 ? 'A little' : v <= 6 ? 'Spread out' : 'Scattered wide', 'Low: trees stay in thick woods. High: woods thin out and single trees dot the fields.'));
+  SL.push(slider($('spotSliders'), 'spotCount', 'How many', 0, 40, 1, (v) => String(v), 'Atlas picks the flattest open ground, away from the sea, lakes and each other.'));
 }
 
 function render() {
@@ -399,6 +424,10 @@ function render() {
   $('modsPanel').hidden = !S.mods;
   sw('spotsOn', 'spotsOn'); sw('spotRoads', 'spotRoads'); $('spotsPanel').hidden = !S.spotsOn;
   seg($('spotSize'), [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']], 'spotSize');
+  seg($('lakeSize'), [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']], 'lakeSize');
+  $('lakeSize').querySelectorAll('button').forEach((b) => { b.disabled = !S.lakes; });
+  if (!$('hint-lakeSize')) { const p_ = document.createElement('p'); p_.className = 'hint'; p_.id = 'hint-lakeSize'; $('lakeSize').after(p_); }
+  $('hint-lakeSize').textContent = S.lakes ? HINTS.lakeSize[S.lakeSize] : 'Add some lakes above to choose their size.';
   seg($('brush'), [['raise', 'Raise'], ['lower', 'Lower'], ['flatten', 'Flatten'], ['smooth', 'Smooth']], 'brush', () => {});
   $('tabMap').setAttribute('aria-selected', String(S.view === 'map')); $('tabEdit').setAttribute('aria-selected', String(S.view === 'edit'));
   $('layer').style.display = S.view === 'map' ? '' : 'none'; $('editTools').hidden = S.view !== 'edit';
@@ -419,7 +448,7 @@ function render() {
   $('mapLine').textContent = `${fmtKm(S.size)} × ${fmtKm(S.size)} · seed ${S.seed}`;
   $('stSize').textContent = fmtKm(S.size);
   $('stEta').textContent = S.size <= 2560 ? '≈ 4 min' : S.size <= 5120 ? '≈ 6 min' : S.size <= 10240 ? '≈ 12 min' : S.size <= 15360 ? '≈ 25 min' : '≈ 40 min';
-  const px = $('mapwrap').clientHeight || 600; const kmPx = px / (S.size / 1000);
+  const mw = $('mapwrap'); const px = Math.min(mw.clientWidth || 600, mw.clientHeight || 600); const kmPx = px / (S.size / 1000);
   let unit = 1; for (const u of [0.5, 1, 2, 5]) { if (kmPx * u >= 60) { unit = u; break; } unit = u; }
   $('scaleBar').style.width = Math.round(kmPx * unit) + 'px'; $('scaleText').textContent = unit < 1 ? '500 m' : unit + ' km';
   $('playBtn').disabled = !BUILT;
@@ -434,7 +463,7 @@ function spec() {
   if (S.ground !== 'auto') t.ground = S.ground;
   const leave = ['rail', 'lights', 'power']; if (!S.trees) leave.push('trees'); if (!S.rocks) leave.push('rocks');
   return { name: S.name || 'New Map', size_m: S.size, seed: S.seed, fine_land: S.fine, terrain: t, land_only: true, no_roads: !(S.spotsOn && S.spotRoads),
-    locations: [], builds: [], rock_scale: S.rocks ? S.rocksAmt : 0, leave_out: leave, water: { lakes: S.lakes, streams: S.streams },
+    locations: [], builds: [], rock_scale: S.rocks ? S.rocksAmt : 0, leave_out: leave, water: { lakes: S.lakes, streams: S.streams, lake_size: S.lakeSize },
     spots: S.spotsOn ? { count: S.spotCount, size: S.spotSize, roads: S.spotRoads, removed: S.removed, added: S.added } : { count: 0 },
     sculpt: S.sculpt.map((d) => d.slice(0, 5)) };
 }
@@ -443,7 +472,7 @@ let timer = null, seq = 0;
 function changed() { render(); clearTimeout(timer); timer = setTimeout(preview, 350); }
 async function preview() {
   const my = ++seq; $('busy').classList.add('on');
-  $('previewNote').textContent = S.size >= 15360 ? 'Big maps take up to 15 seconds to preview' : 'Preview updates as you change settings';
+  $('previewNote').textContent = S.size >= 15360 ? 'Big maps take up to 25 seconds to preview' : 'Preview updates as you change settings';
   try {
     const sp = spec(); sp._want_heights = 256;
     const r = await api('/api/option', { spec: sp, seed: S.seed, px: 900 });
@@ -453,6 +482,15 @@ async function preview() {
     const landKm2 = (S.size / 1000) ** 2 * r.land / 100;
     $('stLand').textContent = `${landKm2 < 10 ? landKm2.toFixed(1) : Math.round(landKm2)} km²`;
     $('stHigh').textContent = `${r.highest} m`;
+    const tn = $('terrainNote'); tn.hidden = !(r.highest < S.height * 0.85);
+    tn.textContent = `Peaks reach ${r.highest} m here: on this much land a taller mountain would be too steep to climb. More land or a bigger map allows higher peaks.`;
+    const wn = [], w_ = r.water || { lakes: 0, streams: 0 };
+    if (w_.lakes < S.lakes) wn.push(`This land only has room for ${w_.lakes} lake${w_.lakes === 1 ? '' : 's'}. More land, higher hills or a bigger map make room for more.`);
+    if (w_.streams < S.streams) wn.push(`Only ${w_.streams} stream${w_.streams === 1 ? '' : 's'} found a way downhill on this land. Higher hills or a different seed give more.`);
+    $('waterNote').hidden = !wn.length; $('waterNote').textContent = wn.join(' ');
+    const auto = (r.lots || []).length - S.added.length;
+    $('spotNote').hidden = !(S.spotsOn && auto < S.spotCount);
+    $('spotNote').textContent = `Only ${Math.max(0, auto)} flat spots fit on this land. Try smaller spots, more land or a bigger map.`;
   } catch (e) { if (my === seq) toast('The preview could not be made: ' + e.message); }
   finally { if (my === seq) $('busy').classList.remove('on'); }
 }
@@ -462,10 +500,13 @@ function heightCanvas() {
   const g = LAST.heights, n = LAST.heights_n, top = Math.max(1, LAST.highest);
   const small = document.createElement('canvas'); small.width = small.height = n;
   const cx = small.getContext('2d'), im = cx.createImageData(n, n);
-  const stops = [[0, [196, 186, 140]], [0.08, [104, 138, 78]], [0.35, [74, 110, 58]], [0.6, [132, 118, 92]], [0.85, [176, 170, 160]], [1, [240, 240, 236]]];
+  const stops = [[0, [196, 186, 140]], [0.02, [104, 138, 78]], [0.35, [74, 110, 58]], [0.6, [132, 118, 92]], [0.85, [176, 170, 160]], [1, [240, 240, 236]]];
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const h = g[j][i], k = (j * n + i) * 4; let c;
-    if (h <= 0) { const d = Math.min(1, -h / 40); c = [24 - 8 * d, 52 - 22 * d, 66 - 20 * d]; }
+    const wx_ = (i + 0.5) / n * S.size, wz_ = (1 - (j + 0.5) / n) * S.size;
+    const lk = h > 0 && (LAST.hill_lakes || []).find((l) => h < l[3] && Math.hypot(l[0] - wx_, l[1] - wz_) < l[2] * 1.2);
+    if (lk) { c = [52, 98, 124]; }
+    else if (h <= 0) { const d = Math.min(1, -h / 40); c = [24 - 8 * d, 52 - 22 * d, 66 - 20 * d]; }
     else { const t = Math.min(1, h / top); let a = stops[0], b = stops[stops.length - 1];
       for (let q = 0; q < stops.length - 1; q++) if (t >= stops[q][0] && t <= stops[q + 1][0]) { a = stops[q]; b = stops[q + 1]; break; }
       const u = (t - a[0]) / Math.max(1e-6, b[0] - a[0]); c = a[1].map((v, z) => v + (b[1][z] - v) * u);
@@ -516,6 +557,17 @@ function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add(
 // ---- tabs, building spots, terrain editor
 $('tabMap').onclick = () => { S.view = 'map'; render(); draw(); };
 $('tabEdit').onclick = () => { S.view = 'edit'; render(); draw(); };
+$('surprise').onclick = () => {
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const rnd = (lo, hi, st = 1) => lo + Math.round(Math.random() * (hi - lo) / st) * st;
+  const clim = pick(['temperate', 'temperate', 'northern', 'snow', 'dry'].concat(S.mods ? ['tropical'] : []));
+  const style = pick(STYLES)[0];
+  Object.assign(S, { preset: '', clim: [clim], style, coast: pick(COASTS)[0], beaches: pick(BEACHES)[0], mountains: pick(MOUNTS)[0],
+    land: style === 'inland' ? 100 : style === 'archipelago' ? rnd(25, 50) : rnd(40, 75), height: rnd(180, 900, 10), rugged: rnd(2, 8),
+    rocksAmt: rnd(5, 15) / 10, river: Math.random() < 0.6, streams: rnd(0, 8), lakes: rnd(0, 6), lakeSize: pick(['small', 'medium', 'large']),
+    forest: clim === 'dry' ? rnd(5, 20) : rnd(25, 70), spread: rnd(1, 8), ground: 'auto', seed: 1 + Math.floor(Math.random() * 99998) });
+  SL.forEach((x) => x.sync()); render(); changed(); toast('New random map. Press it again for another.');
+};
 $('spotsReset').onclick = () => { S.removed = []; S.added = []; changed(); };
 function worldAt(el, ev) { const r = el.getBoundingClientRect(); const u = (ev.clientX - r.left) / r.width, v = (ev.clientY - r.top) / r.height; if (u < 0 || u > 1 || v < 0 || v > 1) return null; return [u * S.size, (1 - v) * S.size]; }
 function heightAt(x, z) { if (!LAST || !LAST.heights) return 1; const n = LAST.heights_n; const i = Math.min(n - 1, Math.max(0, Math.floor(x / S.size * n))), j = Math.min(n - 1, Math.max(0, Math.floor((1 - z / S.size) * n))); return LAST.heights[j][i]; }
@@ -523,6 +575,7 @@ $('mapwrap').addEventListener('click', (ev) => {
   if (S.view !== 'map' || !S.spotsOn) return;
   const el = S.layer === 'terrain' ? $('mapImg') : $('mapCanvas'); const p = worldAt(el, ev); if (!p) return;
   if (heightAt(p[0], p[1]) < 3) { toast('Building spots go on land, not in the water.'); return; }
+  if ((LAST.hill_lakes || []).some((l) => Math.hypot(l[0] - p[0], l[1] - p[1]) < l[2] + 30)) { toast('That is in or right beside a lake. Pick dry land.'); return; }
   S.added.push([Math.round(p[0]), Math.round(p[1])]); changed();
 });
 let drag = null, groupNo = 0;
@@ -637,15 +690,24 @@ $('quitBtn').onclick = async () => { const r = await api('/api/quit', {}); if (r
 $('dice').onclick = () => { S.seed = 1 + Math.floor(Math.random() * 99998); changed(); };
 $('seed').onchange = () => { const v = parseInt($('seed').value, 10); if (v > 0) { S.seed = v; changed(); } else render(); };
 $('name').onchange = () => { S.name = ($('name').value || 'New Map').replace(/[^\w \-]/g, '').slice(0, 40) || 'New Map'; render(); };
-const CODE_KEYS = ['clim', 'size', 'style', 'coast', 'beaches', 'fine', 'mountains', 'land', 'height', 'rugged', 'rocksAmt', 'river', 'streams', 'lakes', 'ground', 'forest', 'spread', 'trees', 'rocks', 'seed', 'spotsOn', 'spotCount', 'spotSize', 'spotRoads', 'removed', 'added', 'sculpt'];
+const CODE_KEYS = ['clim', 'size', 'style', 'coast', 'beaches', 'fine', 'mountains', 'land', 'height', 'rugged', 'rocksAmt', 'river', 'streams', 'lakes', 'ground', 'forest', 'spread', 'lakeSize', 'trees', 'rocks', 'seed', 'spotsOn', 'spotCount', 'spotSize', 'spotRoads', 'removed', 'added', 'sculpt'];
+// map codes: ATLAS2 keeps every setting by name, so codes keep working when settings are added later
+const CODE1_KEYS = ['clim', 'size', 'style', 'coast', 'beaches', 'fine', 'mountains', 'land', 'height', 'rugged', 'rocksAmt', 'river', 'streams', 'lakes', 'ground', 'forest', 'spread', 'trees', 'rocks', 'seed', 'spotsOn', 'spotCount', 'spotSize', 'spotRoads', 'removed', 'added', 'sculpt'];
 $('copyCode').onclick = async () => {
-  const code = 'ATLAS1-' + btoa(JSON.stringify(CODE_KEYS.map((k) => S[k]))).replace(/=+$/, '');
-  try { await navigator.clipboard.writeText(code); toast('Map code copied. Anyone with Atlas can paste it to get this exact map.'); } catch { prompt('Copy this map code:', code); }
+  const o = {}; CODE_KEYS.forEach((k) => { o[k] = S[k]; }); o.v = $('verPill').textContent;
+  const code = 'ATLAS2-' + btoa(JSON.stringify(o)).replace(/=+$/, '');
+  try { await navigator.clipboard.writeText(code); toast('Map code copied. Anyone with the same version of Atlas can paste it to get this exact map.'); } catch { prompt('Copy this map code:', code); }
 };
 $('pasteCode').onclick = () => {
-  const c = (prompt('Paste a map code (starts with ATLAS1-):') || '').trim(); if (!c) return;
-  try { const v = JSON.parse(atob(c.replace(/^ATLAS1-/, ''))); CODE_KEYS.forEach((k, i) => { if (v[i] !== undefined) S[k] = v[i]; }); S.preset = ''; SL.forEach((s) => s.sync()); changed(); toast('Settings loaded from the code.'); }
-  catch { toast('That code is not a valid map code.'); }
+  const c = (prompt('Paste a map code (starts with ATLAS2- or ATLAS1-):') || '').trim(); if (!c) return;
+  try {
+    const m = c.match(/^ATLAS([12])-(.+)$/); if (!m) throw new Error('bad');
+    const v = JSON.parse(atob(m[2]));
+    if (m[1] === '1') CODE1_KEYS.forEach((k, i) => { if (v[i] !== undefined) S[k] = v[i]; });
+    else CODE_KEYS.forEach((k) => { if (v[k] !== undefined) S[k] = v[k]; });
+    S.preset = ''; SL.forEach((x) => x.sync()); changed();
+    toast(m[1] === '2' && v.v && v.v !== $('verPill').textContent ? `Settings loaded. The code was made with Atlas ${v.v}, so the map may differ a little.` : 'Settings loaded from the code.');
+  } catch { toast('That is not a valid map code.'); }
 };
 window.addEventListener('resize', () => { render(); marks(); });
 

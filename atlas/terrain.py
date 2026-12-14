@@ -125,7 +125,7 @@ def generate_heights(spec, log=print):
     top = max(float(np.quantile(pos[pos > 0], 0.995)) if (pos > 0).any() else 1.0, 1e-6)
     pn = np.clip(pos / top, 0, 1.2)
     if gen >= 2:
-        return _generate_v2(s, pn, u, v, ca, sa, t, seed, cell, relief, rugged, style, log)
+        return _generate_v2(s, pn, u, v, ca, sa, t, seed, cell, relief, rugged, style, log, exact=bool(spec.get("land_only")))
     curve = 1.25 + 0.9 * (1 - rugged)
     h_land = np.power(pn, curve) * relief
     mtn = t.get("mountains", "rolling")
@@ -161,12 +161,21 @@ def generate_heights(spec, log=print):
     return h
 
 
-def _generate_v2(s, pn, u, v, ca, sa, t, seed, cell, relief, rugged, style, log):
+def _generate_v2(s, pn, u, v, ca, sa, t, seed, cell, relief, rugged, style, log, exact=False):
     """Land generator 2 (see landform.py). Only maps whose settings say terrain.gen = 2 use it."""
     from . import landform
     h = landform.relief(s, pn, u, v, ca, sa, t, seed, cell, relief, rugged, style)
     cap = max_slope_deg(t)
     h = limit_slope(h, cell, cap)
+    if exact:
+        # the map generator promises a highest peak: the land is raised (or lowered) until its top reaches it,
+        # a few rounds, since the slope limit trims sharp tops again each time
+        for _ in range(4):
+            top = float(h.max())
+            if top <= 1.0 or abs(top - relief) < relief * 0.03:
+                break
+            h = np.where(h > 0, h * (relief / top), h).astype(np.float32)
+            h = limit_slope(h, cell, cap)
     h = np.where(np.abs(h) < 0.25, np.where(h >= 0, 0.35, -0.35), h).astype(np.float32)
     land = h > 0
     if land.any():
@@ -681,7 +690,7 @@ def highway_lines(strokes, step=4.0, join_m=60.0):
     return out
 
 
-def grade_highways(h, size_m, lines, log=lambda s: None, half_w=None, skirt=26.0, max_grade=0.13):
+def grade_highways(h, size_m, lines, log=lambda s: None, half_w=None, skirt=26.0, max_grade=0.13, done=None):
     """Cuts and fills a level roadbed along each route: smooth along its length, flat across its width, easing
     into the land beside it."""
     if not lines:
@@ -692,13 +701,13 @@ def grade_highways(h, size_m, lines, log=lambda s: None, half_w=None, skirt=26.0
         # the level bed reaches past the road's edge by more than one square of land, so every square the road
         # touches is level right across (a square that is half bed and half hillside tilts and swallows the road)
         half_w = 6.5 + 1.45 * cell
-    W = np.zeros_like(h, dtype=np.float32)
-    T = np.zeros_like(h, dtype=np.float32)
-    D = np.full(h.shape, 1e9, dtype=np.float32)
-    R = (half_w + skirt) / cell
-    k0 = int(np.ceil(R)) + 1
+    if done is None or done.shape != h.shape:
+        done = np.zeros(h.shape, np.float32)     # how fully each square already belongs to a road graded before
     total = 0.0
     for q in lines:
+        q = np.asarray(q, np.float64)
+        if len(q) < 2:
+            continue
         gx, gy = q[:, 0] / cell, (size_m - q[:, 1]) / cell
         ix = np.clip(gx.astype(int), 0, n - 1); iy = np.clip(gy.astype(int), 0, n - 1)
         prof = h[iy, ix].astype(np.float64)
@@ -716,23 +725,49 @@ def grade_highways(h, size_m, lines, log=lambda s: None, half_w=None, skirt=26.0
             back[i] = min(max(back[i], back[i + 1] - seg[i + 1]), back[i + 1] + seg[i + 1])
         raw = h[iy, ix].astype(np.float64)
         prof = (fwd + back) / 2
-        total += float(np.hypot(*np.diff(q, axis=0).T).sum())
-        for a, b, t, r0 in zip(gx, gy, prof, raw):
-            sk = float(np.clip(abs(t - r0) / 0.6, skirt, 150.0))   # a deep cut or a high bank gets a wider, gentler side
+        # an end that joins a road already graded meets it at that road's own height: the difference is eased out
+        # along the last stretch, so the two beds run into each other with no step or ridge at the junction
+        sd = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(q, axis=0).T))])
+        for e, dist in ((0, sd), (len(prof) - 1, sd[-1] - sd)):
+            if done[iy[e], ix[e]] > 0.9:
+                diff = float(h[iy[e], ix[e]]) - prof[e]
+                fade = 1.0 - smoothstep(0.0, max(120.0, abs(diff) / (max_grade * 0.6)), dist)
+                prof = prof + diff * fade
+        total += float(sd[-1])
+        # this road's own patch of land
+        sk_all = np.clip(np.abs(prof - raw) / 0.4, skirt, 180.0)
+        mg = int(np.ceil((half_w + float(sk_all.max())) / cell)) + 2
+        X0, X1 = max(0, int(gx.min()) - mg), min(n, int(gx.max()) + mg + 1)
+        Y0, Y1 = max(0, int(gy.min()) - mg), min(n, int(gy.max()) + mg + 1)
+        W = np.zeros((Y1 - Y0, X1 - X0), np.float32)
+        C = np.zeros(W.shape, bool)              # the bed itself, as opposed to its sloping sides
+        A = np.zeros(W.shape, np.float64)
+        K = np.zeros(W.shape, np.float64)
+        for a, b, t, sk in zip(gx, gy, prof, sk_all):
             k0 = int(np.ceil((half_w + sk) / cell)) + 1
-            x0, x1 = max(0, int(a) - k0), min(n, int(a) + k0 + 1)
-            y0, y1 = max(0, int(b) - k0), min(n, int(b) + k0 + 1)
+            x0, x1 = max(X0, int(a) - k0), min(X1, int(a) + k0 + 1)
+            y0, y1 = max(Y0, int(b) - k0), min(Y1, int(b) + k0 + 1)
             if x0 >= x1 or y0 >= y1:
                 continue
             yy, xx = np.mgrid[y0:y1, x0:x1]
             d = np.sqrt((xx - a) ** 2 + (yy - b) ** 2) * cell
             w = (1.0 - smoothstep(half_w, half_w + sk, d)).astype(np.float32)
-            # each bit of ground takes its height from the nearest point of the road, so the bed is level across
-            closer = d < D[y0:y1, x0:x1]
-            D[y0:y1, x0:x1][closer] = d[closer]
-            T[y0:y1, x0:x1][closer] = t
-            np.maximum(W[y0:y1, x0:x1], w, out=W[y0:y1, x0:x1])
-    h[:] = h * (1 - W) + T * W
+            # each bit of ground takes its height from the road points around it, the nearest counting by far the
+            # most: the bed is level across, and where two legs of a bend pass close at different heights the
+            # ground runs smoothly from one to the other instead of standing up as a wall between them
+            kk = 1.0 / (d / cell + 0.35) ** 4
+            sl_ = (slice(y0 - Y0, y1 - Y0), slice(x0 - X0, x1 - X0))
+            A[sl_] += kk * t
+            K[sl_] += kk
+            np.maximum(W[sl_], w, out=W[sl_])
+            C[sl_] |= d <= half_w + 0.5 * cell
+        sub = h[Y0:Y1, X0:X1]
+        T = np.where(K > 0, A / np.maximum(K, 1e-30), sub)
+        new = sub * (1 - W) + T * W
+        # the sloping sides never fill in water beside the road (a river, the sea): only the bed itself may cross it
+        new = np.where((sub < 0.5) & ~C & (new > sub), sub, new)
+        sub[...] = new
+        np.maximum(done[Y0:Y1, X0:X1], W, out=done[Y0:Y1, X0:X1])
     log(f"Graded {len(lines)} hand-drawn highway{'s' if len(lines) != 1 else ''} ({total / 1000:.1f} km).")
     return len(lines)
 

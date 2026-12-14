@@ -66,10 +66,10 @@ def _route(h, size_m, a, b, cost, stop=None):
     return np.array([[(x + 0.5) * cc, size_m - (y + 0.5) * cc] for x, y in path], np.float64)
 
 
-def _coarse(h, size_m):
+def _coarse(h, size_m, metres=20.0):
     n = h.shape[0]
     cell = size_m / n
-    step = max(1, int(round(20.0 / cell)))
+    step = max(1, int(round(metres / cell)))
     hc = h[::step, ::step].astype(np.float32)
     return hc, size_m / hc.shape[0]
 
@@ -169,76 +169,127 @@ def water(h, spec, log=print):
     sl = slope_deg(np.maximum(h, 0), cell)
 
     # --- lakes: in the natural hollows of the hills, well above the sea
-    k_lakes = int(np.clip(opt.get("lakes", 2), 0, 8))
+    k_lakes = int(np.clip(opt.get("lakes", 2), 0, 12))
+    lake_scale = {"small": 0.6, "medium": 1.0, "large": 1.6}.get(str(opt.get("lake_size") or "medium"), 1.0)
     if k_lakes:
         hollow = blur(h, max(2, int(160 / cell)), 2) - h
         edge = np.minimum.reduce([xx, yy, n - 1 - xx, n - 1 - yy]) * cell
         score = hollow - blur(sl, 2, 1) * 0.6
-        ok = land & (h > 14.0) & (to_sea > 600.0) & (edge > 500.0)
+        far = float(np.clip(size_m * 0.06, 250.0, 600.0))   # small maps: lakes may sit closer to the sea and the edge
+        ok = land & (h > 12.0) & (to_sea > far) & (edge > far * 0.85)
         score = np.where(ok, score, -1e9)
         took = []
-        for _ in range(k_lakes):
+        tries = 0
+        gy_, gx_ = np.gradient(blur(h, max(2, int(300 / cell)), 2))     # which way each valley runs
+        while len(took) < k_lakes and tries < k_lakes * 40:
+            tries += 1
             j, i = np.unravel_index(int(np.argmax(score)), score.shape)
             if score[j, i] < -1e8:
                 break
             cx, cz = (i + 0.5) * cell, size_m - (j + 0.5) * cell
-            r = float(rng.uniform(70, 170)) * (1.25 if size_m >= 15000 else 1.0)
-            d = np.hypot((xx - i) * cell, (yy - j) * cell)
-            ang = np.arctan2(yy - j, xx - i)
-            wob = 1.0 + 0.22 * np.sin(3 * ang + rng.uniform(0, 6.3)) + 0.12 * np.sin(5 * ang + rng.uniform(0, 6.3))
-            rr = r * wob
-            ring = (d > rr * 0.95) & (d < rr * 1.25)
-            rim = float(np.percentile(h[ring], 20)) if ring.any() else float(h[j, i])
-            level = max(rim - 1.6, 6.0)
+            r = float(rng.uniform(70, 170)) * (1.25 if size_m >= 15000 else 1.0) * lake_scale
+            if to_sea[j, i] < r * 1.6 + 120.0 and to_sea[j, i] < 880.0:
+                score[max(0, j - 2):j + 3, max(0, i - 2):i + 3] = -1e9   # too near the sea for a lake this big
+                continue
+            # a natural outline: stretched along the valley it lies in, with bays and points all round
+            axis = float(np.arctan2(gx_[j, i], -gy_[j, i])) + np.pi / 2 if abs(gx_[j, i]) + abs(gy_[j, i]) > 1e-4 else rng.uniform(0, 3.14)
+            stretch = float(rng.uniform(1.3, 2.4))
+            # everything for this lake happens in a window of the map around it (fast on the biggest maps)
+            R_ = int((r * 6.6 + 80.0) / cell) + 2
+            y0, y1, x0, x1 = max(0, j - R_), min(n, j + R_ + 1), max(0, i - R_), min(n, i + R_ + 1)
+            hw = h[y0:y1, x0:x1]
+            dx_, dy_ = (xx[y0:y1, x0:x1] - i) * cell, (yy[y0:y1, x0:x1] - j) * cell
+            u = dx_ * np.cos(axis) + dy_ * np.sin(axis)
+            v = -dx_ * np.sin(axis) + dy_ * np.cos(axis)
+            d = np.hypot(u / stretch ** 0.5, v * stretch ** 0.5)
+            ang = np.arctan2(v, u)
+            wob = np.ones_like(d)
+            for kk in range(2, 9):
+                wob += float(rng.uniform(0.03, 0.17)) / kk ** 0.55 * np.sin(kk * ang + rng.uniform(0, 6.3))
+            wob = np.clip(wob, 0.55, 1.6)
+            for _fit in range(5):     # a lake fits its hollow: on a slope it is made smaller, not cut deep into the hill
+                rr = r * wob
+                ring = (d > rr * 0.95) & (d < rr * 1.25)
+                rim = float(np.percentile(hw[ring], 20)) if ring.any() else float(h[j, i])
+                t = np.clip(d / rr, 0, 50.0)
+                de = np.hypot(dx_, dy_)
+                shore0 = t < 1.0
+                r_far = float(de[shore0].max()) if shore0.any() else r
+                # the water level sits just under the lowest ground around the lake, so on a slope the lake is simply
+                # lower and smaller on its downhill side: no dam, and no water can show outside it
+                outer = (t >= 1.0) & (de < r_far * 1.4 + 45.0)
+                low = float(np.percentile(hw[outer], 1.5)) if outer.any() else rim
+                level = max(min(rim - 1.6, low - 0.6), 6.0)
+                hi_ = float(np.percentile(hw[outer], 60)) if outer.any() else level
+                if hi_ - level < 18.0 or r < 55.0 * lake_scale:
+                    break
+                r *= 0.85
             depth = float(rng.uniform(3.0, 6.0))
-            # the pond squares reach up to 1.3 r from the middle plus half a square's diagonal (35 m): the bank
-            # stands above the water out to there all round, so no edge of a square can show over lower ground
-            reach = (r * 1.3 + 40.0) / rr
-            t = np.clip(d / rr, 0, reach.max() + 1.0)
             bed = level - 0.7 - depth * np.clip(1 - t * t, 0, 1)
             inside = t < 1.0
-            h[inside] = np.minimum(h[inside], bed[inside])
-            bank = (t >= 1.0) & (t < reach)
-            need = level + 0.35 + (t - 1.0) * 4.0
-            h[bank] = np.maximum(h[bank], np.minimum(need[bank], level + 1.4))
-            # and the bank eases back down into the land beyond it
-            beyond = (t >= reach) & (t < reach + 0.6)
-            ease = level + 1.4 - (t - reach) / 0.6 * 1.4
-            h[beyond] = np.maximum(h[beyond], np.minimum(ease[beyond], level + 1.4))
-            wet |= t < 1.15
-            took.append(dict(x=round(cx, 1), z=round(cz, 1), r=round(r, 1), level=round(level, 2)))
-            score[d < max(1500.0, r * 6)] = -1e9
+            hw[inside] = np.minimum(hw[inside], bed[inside])
+            # a gentle shore: the ground rises from the water's edge instead of standing as a cut wall
+            shore = (t >= 1.0) & (t < 2.6)
+            q_ = t[shore] - 1.0
+            cap_ = level + 0.45 + q_ * rr[shore] * 0.22 + q_ * q_ * rr[shore] * 0.4
+            fade_ = 1.0 - smoothstep(0.5, 1.6, q_)          # the cut eases out to nothing: no edge, no ring
+            hs_ = hw[shore]
+            hw[shore] = np.where(hs_ > cap_, hs_ - (hs_ - cap_) * fade_, hs_)
+            # and never lower than just above the water right at the edge
+            lip = (t >= 1.0) & (t < 1.25)
+            hw[lip] = np.maximum(hw[lip], level + 0.35)
+            wet[y0:y1, x0:x1] |= t < 1.15
+            took.append(dict(x=round(cx, 1), z=round(cz, 1), r=round(max(r, r_far), 1), level=round(level, 2)))
+            gap_ = max(r * 4.5, min(1500.0, size_m / (1.2 * k_lakes ** 0.5 + 1.0)))
+            G_ = int(gap_ / cell) + 2
+            gy0, gy1, gx0, gx1 = max(0, j - G_), min(n, j + G_ + 1), max(0, i - G_), min(n, i + G_ + 1)
+            # (the outline's own stretch counts too: measured the same way as the lake's shape)
+            dd_ = np.hypot((xx[gy0:gy1, gx0:gx1] - i) * cell, (yy[gy0:gy1, gx0:gx1] - j) * cell)
+            score[gy0:gy1, gx0:gx1][dd_ < gap_] = -1e9
         spec["_lakes_hi"] = took
 
     # --- streams: down the real drainage lines, from the hills to the sea or a lake
     k_streams = int(np.clip(opt.get("streams", 3), 0, 12))
     if k_streams:
-        hc, cc = _coarse(h, size_m)
+        hc, cc = _coarse(h, size_m, 40.0 if size_m > 11000 else 20.0)    # big maps: a coarser drainage grid is plenty
         m = hc.shape[0]
         landc = hc > 0.8
         acc, tgt = _flow(hc, landc)
-        thr = max(60.0, float(np.percentile(acc[landc], 99.2)) if landc.any() else 60.0)
+        thr = max(40.0, float(np.percentile(acc[landc], 99.0)) if landc.any() else 40.0)
         used = np.zeros(m * m, bool)
         lines = []
         # sources: cells just over the threshold, highest first
-        src = np.argwhere((acc >= thr) & (acc < thr * 2.2) & landc)
+        src = np.argwhere((acc >= thr * 0.3) & (acc < thr * 2.2) & landc)
         order = np.argsort(-hc[src[:, 0], src[:, 1]])
+        st_ = max(1, int(round(cc / cell)))
+        lakec = wet[::st_, ::st_][:m, :m]      # the lakes made above, on the same coarse grid
         for s_i in order:
             j0, i0 = src[s_i]
             k = j0 * m + i0
             path = []
             guard = 0
+            ends_well = False     # a stream must end somewhere water can go, never stop dead in a field
             while k >= 0 and guard < 4 * m:
                 guard += 1
                 if used[k] and path:
                     path.append(k)        # joins a stream already there
+                    ends_well = True
                     break
                 path.append(k)
                 j, i = divmod(k, m)
-                if not landc[j, i]:
+                if not landc[j, i] or (lakec[j, i] and len(path) > 3):
+                    ends_well = True
+                    break          # reached the sea or a lake
+                if min(i, j, m - 1 - i, m - 1 - j) < 8:
+                    # near the map's edge: run straight out across it rather than along the border
+                    e_ = int(np.argmin([i, j, m - 1 - i, m - 1 - j]))
+                    while 0 < i < m - 1 and 0 < j < m - 1:
+                        i, j = (i - 1, j) if e_ == 0 else (i, j - 1) if e_ == 1 else (i + 1, j) if e_ == 2 else (i, j + 1)
+                        path.append(j * m + i)
+                    ends_well = True
                     break
                 k = int(tgt[k])
-            if len(path) * cc < 1200:
+            if not ends_well or len(path) * cc < min(1000.0, size_m * 0.1):
                 continue
             used[path] = True
             P = np.array([[(p % m + 0.5) * cc, size_m - (p // m + 0.5) * cc] for p in path])

@@ -214,6 +214,8 @@ def _water(h, cell, seed, log):
     stops = [(se[1], se[0])] + [l["_c"] for l in sorted(lakes, key=order)] + [(nw[1], nw[0])]
     cost = ((1.0 + (np.clip(hc, 0, None) / 6.0) ** 1.3) * (0.35 + 2.4 * _rank(fbm(m, beta=2.3, seed=seed + 517)))).astype(np.float32)
     cost[hc < 0.5] = 0.4            # the uneven cost makes the river wind across level ground instead of running straight
+    ed_ = np.minimum.reduce([xx, yy, m - 1 - xx, m - 1 - yy]).astype(np.float32) * cc
+    cost *= np.where(ed_ < 350.0, 1.0 + 6.0 * (1.0 - ed_ / 350.0), 1.0)     # it may leave the map, never run along its edge
     line = []
     for a, b in zip(stops[:-1], stops[1:]):
         path = _astar(cost, a, b) or []

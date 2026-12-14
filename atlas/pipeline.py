@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.19.6"
+VERSION = "1.19.7"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "snow", "mods")
@@ -68,7 +68,8 @@ def clean_spec(spec):
         s["no_roads"] = True
     if isinstance(spec.get("water"), dict):
         s["water"] = dict(lakes=int(max(0, min(12, int(spec["water"].get("lakes") or 0)))),
-                          streams=int(max(0, min(12, int(spec["water"].get("streams") or 0)))))
+                          streams=int(max(0, min(12, int(spec["water"].get("streams") or 0)))),
+                          lake_size=spec["water"].get("lake_size") if spec["water"].get("lake_size") in ("small", "medium", "large") else "medium")
     if "lakes_n" in spec:
         s["lakes_n"] = spec["lakes_n"]
     if isinstance(spec.get("sculpt"), list):        # the terrain editor's brush strokes
@@ -235,6 +236,32 @@ def assign_places(spec):
         l["radius_m"] = places[i]["radius"]
 
 
+def _despike(h, wet=None, log=print, passes=2):
+    """Lone spikes and pits: a square (or a thin line of squares) far above or below everything around it is set to
+    the middle height of its neighbours. In the game such a square stands up as a sharp spike. Water channels
+    (streams, lakes) are left alone, and so is the sea floor."""
+    n = h.shape[0]
+    fixed = 0
+    for _ in range(passes):
+        out = h.copy()
+        for y0 in range(1, n - 1, 256):
+            y1 = min(n - 1, y0 + 256)
+            nb = np.stack([h[y0 + dy:y1 + dy, 1 + dx:n - 1 + dx] for dy in (-1, 0, 1) for dx in (-1, 0, 1) if dy or dx])
+            mid = h[y0:y1, 1:n - 1]
+            med = np.median(nb, axis=0)
+            four = np.stack([h[y0 - 1:y1 - 1, 1:n - 1], h[y0 + 1:y1 + 1, 1:n - 1], h[y0:y1, 0:n - 2], h[y0:y1, 2:n]])
+            up = (mid - four.max(0) > 1.2) & (mid - med > 2.0)
+            down = (four.min(0) - mid > 1.2) & (med - mid > 2.0)
+            bad = (up | down) & (np.maximum(mid, med) > 0.0)
+            if wet is not None and wet.shape == h.shape:
+                bad &= ~wet[y0:y1, 1:n - 1]
+            out[y0:y1, 1:n - 1] = np.where(bad, med, mid)
+            fixed += int(bad.sum())
+        h[...] = out
+    if fixed:
+        log(f"Terrain: {fixed} lone spikes and pits smoothed out.")
+
+
 def _sculpted(h, spec, log):
     """Land sculpted by hand in the 3D Studio is laid on last, exactly as it was drawn. Nothing Atlas plans (river
     valleys, lakes, level pads, road grading) is allowed to reshape it afterwards: what you sculpt is what you get."""
@@ -372,8 +399,11 @@ def _make_world(spec, log=print):
         if isinstance(spec.get("water"), dict) and (spec["water"].get("lakes") or spec["water"].get("streams")):
             from . import networks as _net
             spec["region"] = dict(spec.get("region") or {}, plan=False, water=True,
-                                  lakes=spec["water"]["lakes"], streams=spec["water"]["streams"])
+                                  lakes=spec["water"]["lakes"], streams=spec["water"]["streams"],
+                                  lake_size=spec["water"].get("lake_size", "medium"))
             _net.water(h, spec, log)        # lakes in the hills and streams down to the sea, chosen directly
+    if spec.get("land_only"):
+        _despike(h, spec.get("_wetmask"), log)   # no single squares standing up out of the land or the beach
     if spec.get("sculpt"):
         from . import shaping as _shp
         _shp.apply_strokes(h, spec, log)        # the terrain editor's brush strokes, in the order they were made
@@ -440,7 +470,8 @@ def _make_world(spec, log=print):
         spec["_lots"] = _shp.as_lots(spots)
     spec["_own_sites"] = own
     want_roads = not spec.get("no_roads") or bool((spec.get("spots") or {}).get("roads") and spec.get("_lots"))
-    rds = roads.build_roads(h, locs + own, spec["size_m"], log) if want_roads else []      # the road network reaches your builds too
+    lk_m, st_m = _water_masks(h, spec) if want_roads else (None, None)
+    rds = roads.build_roads(h, locs + own, spec["size_m"], log, lakes=lk_m, streams=st_m) if want_roads else []      # the road network reaches your builds too
     from . import nature as _nature
     spec["_biomes"] = _nature.biome_field(h, spec)      # several biomes: where each one is
     from .populate import _smooth_line
@@ -453,6 +484,23 @@ def _make_world(spec, log=print):
         _net.after_roads(h, spec, locs, rds, log)      # railway, power grid, footpaths
     _sculpted(h, spec, log)
     return h, locs, rds
+
+
+def _water_masks(h, spec):
+    """Where the lakes in the hills lie (with a margin for the road's own width) and where streams run, on the
+    height grid; (None, None) when the map has neither."""
+    lakes = spec.get("_lakes_hi") or []
+    wet = spec.get("_wetmask")
+    if not lakes and wet is None:
+        return None, None
+    n = h.shape[0]
+    cell = spec["size_m"] / n
+    yy, xx = np.mgrid[0:n, 0:n]
+    lk = np.zeros(h.shape, bool)
+    for l in lakes:
+        lk |= np.hypot((xx + 0.5) * cell - l["x"], spec["size_m"] - (yy + 0.5) * cell - l["z"]) < l["r"] * 1.05 + 25.0
+    st = (wet & ~lk) if wet is not None and wet.shape == h.shape else None
+    return lk, st
 
 
 def grade_roads(h, spec, locs, rds, log=print):
@@ -471,16 +519,32 @@ def grade_roads(h, spec, locs, rds, log=print):
         if l.get("_core") is not None:
             y0, y1, x0, x1, core, _ = l["_core"]
             keep[y0:y1, x0:x1] |= core
+    lots = spec.get("_lots") or []
+    done = np.zeros(h.shape, np.float32)      # shared, so a branch meets the highway at the highway's own height
+    pad_d = None
+    if lots:
+        # a building spot is treated like a road already graded: a road leaving it starts at the pad's own height
+        # and climbs or falls away at road grade. The pad itself is put back exactly as levelled afterwards.
+        yy_, xx_ = np.mgrid[0:n, 0:n]
+        pad_d = np.full(h.shape, 1e9, np.float32)      # metres outside the nearest pad's edge (negative inside)
+        for l_ in lots:
+            dd = np.hypot((xx_ + 0.5) * cell - l_["x"], spec["size_m"] - (yy_ + 0.5) * cell - l_["z"]) - float(l_["r"])
+            np.minimum(pad_d, dd, out=pad_d)
+        done[pad_d < -2.0] = 1.0
+        pad_h = h.copy()
     before = h.copy()
     for tier, grade, hw in (("highway", 0.08, 6.0 + 1.2 * cell), ("branch", 0.11, 4.5 + 1.2 * cell), ("track", 0.15, 3.0 + 1.0 * cell)):
         lines = [np.asarray(r["points"], dtype=np.float64) for r in rds if r.get("tier") == tier and len(r["points"]) >= 2]
-        terrain.grade_highways(h, spec["size_m"], lines, lambda m_: None, half_w=hw, max_grade=grade)
+        terrain.grade_highways(h, spec["size_m"], lines, lambda m_: None, half_w=hw, max_grade=grade, done=done)
     # the change fades out over the last few squares before a place's own ground, so the bed runs up to it without
     # a step (a step there leaves the last road pieces standing in the air)
     from .noise import distance_cells, smoothstep
     d = distance_cells(keep, max_d=8).astype(np.float32)
     w = smoothstep(0.0, 6.0, d)
     h[...] = before + (h - before) * w
+    if pad_d is not None:   # the pads exactly as levelled, blending into the graded land over a few metres
+        back = 1.0 - smoothstep(0.0, 12.0, pad_d)
+        h[...] = h * (1 - back) + pad_h * back
     wet = sum(int(r.get("water_cells") or 0) for r in rds)
     log(f"Road beds graded for {len(rds)} roads" + (f"; {wet} stretches over water banked up as causeways." if wet else "."))
 
@@ -537,6 +601,8 @@ def option(spec, seed, px=640):
                            radius=round(float(l.get("radius") or 100)), turn=float((l.get("place") or {}).get("turn") or 0.0),
                            copied=bool(l.get("place"))) for l in locs],
                 lots=[dict(id=l_["id"], x=l_["x"], z=l_["z"], r=l_["r"]) for l_ in (s.get("_lots") or [])],
+                water=dict(lakes=len(s.get("_lakes_hi") or []), streams=len(s.get("_streams") or [])),
+                hill_lakes=[[l_["x"], l_["z"], l_["r"], l_["level"]] for l_ in (s.get("_lakes_hi") or [])],
                 notes=[t for t in lines if t.startswith("Places:")] + _crowding(locs, s.get("_builds") or []), lakes=[[round(v, 1) for v in l] for l in (s.get("_lakes") or [])],
                 **(_heights(h, int(spec["_want_heights"]) if isinstance(spec.get("_want_heights"), int) and 64 <= int(spec["_want_heights"]) <= 512 else 160) if spec.get("_want_heights") else {}))
 

@@ -70,7 +70,7 @@ JOB_KINDS = {
 
 # --------------------------------------------------------------- options
 
-DEFAULTS = dict(plan=True, rail=True, power=True, water=True, lakes=2, streams=3, industry="normal", farms="normal",
+DEFAULTS = dict(lake_size="medium", plan=True, rail=True, power=True, water=True, lakes=2, streams=3, industry="normal", farms="normal",
                 story="normal", trails=True)
 AMOUNT = {"none": 0.0, "few": 0.5, "normal": 1.0, "many": 1.7}
 

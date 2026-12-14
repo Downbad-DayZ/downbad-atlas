@@ -2008,6 +2008,10 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
         _networks.place(objs, cat, occ, spec, rng, log, locs)
         from . import story as _story
         _story.tell(objs, cat, occ, roads, locs, spec, rng, log)
+    elif spec.get("_lakes_hi") or spec.get("_streams"):
+        # lakes and streams chosen directly (the map generator): their water, before the trees so none stand in it
+        from . import networks as _networks
+        _networks.place(objs, cat, occ, spec, rng, log, locs)
     if not land_only and (library.get("_scatter") or {}) and spec.get("scatter", True) is not False:
         place_scatter(objs, cat, occ, forest_mask, locs, spec, rng, log, library.get("_scatter"))
     if v2:
