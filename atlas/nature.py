@@ -199,6 +199,7 @@ def plant(objs, cat, occ, forest_mask, cls, spec, rng, log, locs=(), mod_trees=(
     if field is not None:
         bpx = biome_px(field, S)
     total = dict(trees=0, bushes=0, dead=0, lone=0)
+    spread = float(np.clip((spec.get("terrain") or {}).get("tree_spread", 0) or 0, 0, 10)) / 10.0
     for bi, biome in enumerate(names):
         region = (bpx == bi) if bpx is not None else np.ones(forest_mask.shape, bool)
         if not region.any():
@@ -227,11 +228,17 @@ def plant(objs, cat, occ, forest_mask, cls, spec, rng, log, locs=(), mod_trees=(
         dens = np.clip(dens + _field(size_m, xs, zs, seed + 37 + bi, beta=1.7, n=512) * 0.25 - 0.12, 0, 1)
         per_ha = 40.0 + 200.0 * np.power(dens, 1.3)               # trees per hectare: about 40 to 240
         keep = rng.random(len(xs)) < per_ha / (1e4 / 4.5 ** 2)
+        if spread > 0:   # tree spread: the woods thin out and clearings open up where the gap field is high
+            gaps = _field(size_m, xs, zs, seed + 311 + bi, beta=1.8)
+            keep &= rng.random(len(xs)) > np.clip(spread * (0.1 + 0.45 * gaps), 0.0, 0.5)
         xs, zs, dens = xs[keep], zs[keep], dens[keep]
         free = ~occ.lookup(xs, zs)
         xs, zs, dens = xs[free], zs[free], dens[free]
         # how close to the forest edge: young trees and more bushes there
         soft = blur((fm > 0).astype(np.float32), max(2, int(S / size_m * 12)), 2)
+        if spread > 0:   # nearness to the woods over a few hundred metres, 0..1
+            wide = blur((fm > 0).astype(np.float32), max(3, int(S / size_m * 180)), 2)
+            wide = wide / max(float(wide.max()), 1e-6)
         edge = _sample(soft, size_m, xs, zs) < 0.8
         hgt = objs.ground(xs, zs)
         hmax = max(float(objs.h.max()), 1.0)
@@ -282,10 +289,13 @@ def plant(objs, cat, occ, forest_mask, cls, spec, rng, log, locs=(), mod_trees=(
                 (_sample(region.astype(np.uint8), size_m, ox, oz) > 0) & _away(ox, oz, locs)
         ox, oz = ox[openg], oz[openg]
         spot = _field(size_m, ox, oz, seed + 53 + bi, beta=1.4, n=512)
-        lone = (rng.random(len(ox)) < 0.07) | (spot > 0.9)
+        # tree spread carries trees out from the woods: many close to them, fewer far off, and more copses
+        near = _sample(wide, size_m, ox, oz) if spread > 0 else 0.0
+        cut = 0.9 - 0.1 * spread
+        lone = (rng.random(len(ox)) < 0.07 + spread * (0.08 + 0.8 * near)) | (spot > cut)
         lx, lz = ox[lone], oz[lone]
         # a copse: a few more trees around the spots where the field is highest
-        cp = spot[lone] > 0.9
+        cp = spot[lone] > cut
         if cp.any():
             k = 7
             ang = rng.random((int(cp.sum()), k)) * 2 * np.pi

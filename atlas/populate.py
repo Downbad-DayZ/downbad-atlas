@@ -1055,9 +1055,43 @@ def plant_forests(objs, cat, occ, forest_mask, cls, spec, rng, log, mod_trees=()
         keep = (inside & (rng.random(len(xs)) < p_in)) | lone
     else:
         keep = (forest_mask[py, px] > 0) & (rng.random(len(xs)) > 0.12)
-    xs, zs = xs[keep], zs[keep]
+    # Tree spread (0 = forests as solid blocks, 10 = spread out): thins the forests and opens gaps in them, and
+    # carries trees out over the open land, most near the woods and fewer further off, in loose groups.
+    spread = float(np.clip((spec.get("terrain") or {}).get("tree_spread", 0) or 0, 0, 10)) / 10.0
+    out_tree = np.zeros(len(xs), dtype=bool)
+    if spread > 0:
+        from PIL import Image as _Im, ImageFilter as _IF
+        fm0 = forest_mask[py, px] > 0
+        seed0 = int(spec.get("seed", 1))
+        gaps = _fbm(256, beta=1.8, seed=seed0 + 311)
+        gaps = (gaps - gaps.min()) / max(float(gaps.max() - gaps.min()), 1e-6)
+        gi_, gj_ = np.clip((xs / size_m * 255).astype(int), 0, 255), np.clip((zs / size_m * 255).astype(int), 0, 255)
+        g = gaps[gj_, gi_]
+        # inside the woods: some trees go, more where the gap field is high, so clearings open up
+        drop = np.clip(spread * (0.1 + 0.45 * g), 0.0, 0.5)
+        keep &= ~fm0 | (rng.random(len(xs)) > drop)
+        # how close each spot is to the woods: the forest picture blurred over a few hundred metres
+        small = _Im.fromarray(((forest_mask > 0) * 255).astype(np.uint8)).resize((512, 512), _Im.BILINEAR)
+        near = np.asarray(small.filter(_IF.GaussianBlur(max(2.0, 350.0 / (size_m / 512)))), np.float32) / 255.0
+        near = near / max(float(near.max()), 1e-6)
+        ni, nj = np.clip((xs / size_m * 511).astype(int), 0, 511), np.clip(((size_m - zs) / size_m * 511).astype(int), 0, 511)
+        c_ = cls[py, px]
+        from .surface import GRASS as _G, TALL as _T, DIRT as _D
+        land_ = (c_ == _G) | (c_ == _T) | (c_ == _D)
+        p_out = spread * (0.02 + 0.17 * near[nj, ni]) * (0.3 + 1.4 * (1.0 - g))
+        out_tree = ~fm0 & land_ & (rng.random(len(xs)) < p_out)
+        for l in locs:   # building sites stay clear
+            r = float(l.get("radius", 0)) * 1.3 + 25.0
+            out_tree &= (xs - l["x"]) ** 2 + (zs - l["z"]) ** 2 > r * r
+        keep |= out_tree
+    xs, zs, out_tree = xs[keep], zs[keep], out_tree[keep]
     free = ~occ.lookup(xs, zs)
-    xs, zs = xs[free], zs[free]
+    xs, zs, out_tree = xs[free], zs[free], out_tree[free]
+    if out_tree.any():   # not down on the beach or in the water
+        dry_ = ~out_tree | (objs.ground(xs, zs) > 2.5)
+        xs, zs = xs[dry_], zs[dry_]
+        n_out = int(out_tree[dry_].sum())
+        log(f"Forests: tree spread {spread * 10:.0f}/10, {n_out:,} trees out on the open land")
     hgt = objs.ground(xs, zs)
     hmax = max(float(objs.h.max()), 1.0)
     # conifers take over with altitude; broadleaf in the lowlands; a noise field breaks it into stands
