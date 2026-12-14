@@ -251,7 +251,10 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
         if ed["pavement"] and spec.get("edits_fit_land") is True:
             _edits.fit_land(h, spec["size_m"], ed["pavement"], log)
         world_objects, object_report = _populate(h, spec, locs, roads, forest, cls, library, locations_dir, regenerate, log, mods)
-        world_objects = list(world_objects) + ed["objects"]
+        edit_objs, gone = _edits.without_plants_under(ed["objects"], ed.get("studio_clear"))
+        if gone:
+            log(f"Studio: {gone:,} trees and bushes from the edit files stood where you placed buildings by hand; they are left out.")
+        world_objects = list(world_objects) + edit_objs
         given = spec.get("_given_objects") or []
         if given:        # objects designed outside Atlas: placed exactly as given, height included
             world_objects += [(_edits.matrix((float(o["x"]), float(o["y"]), float(o["z"])),

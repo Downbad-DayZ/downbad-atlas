@@ -50,6 +50,24 @@ def clear_discs(model, pos, yaw, sc, size, reach=None, box=None):
     return out
 
 
+def without_plants_under(objects, discs):
+    """Trees and bushes from the edit files that stand where a building was placed by hand in the Studio are left
+    out, so a temple or hut put down in the jungle has no tree growing through it. Returns the objects kept and
+    how many plants were left out."""
+    if not discs or not objects:
+        return list(objects), 0
+    d = np.asarray(discs, np.float64)
+    keep, gone = [], 0
+    for m12, model in objects:
+        if is_plant(model):
+            dx = d[:, 0] - m12[9]; dz = d[:, 1] - m12[11]
+            if np.any(dx * dx + dz * dz < d[:, 2] * d[:, 2]):
+                gone += 1
+                continue
+        keep.append((m12, model))
+    return keep, gone
+
+
 def clear_radius(model, size, sc, reach=None):
     """How far the map's forest keeps off an edit object. A building's circle reaches its farthest corner plus
     a metre, so no tree grows through a corner of a long house; a tree only keeps the forest off its trunk."""
@@ -513,7 +531,7 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
          record=False):
     """Everything from the edit files of this map: objects for the map file, discs the forest must keep out of,
     trees the editor removed, and the leftovers for the server."""
-    out = dict(objects=[], clear=[], deleted=[], server=[], files=0, ids=[], yaws=[], pavement=[])
+    out = dict(objects=[], clear=[], deleted=[], server=[], files=0, ids=[], yaws=[], pavement=[], studio_clear=[])
     changes = overrides(cls)
     changed = removed = 0
     models = list((library or {}).get("models") or [])
@@ -714,7 +732,10 @@ def load(cls, library, log=lambda m: None, game=None, ground=None, work_drive=No
         out["objects"].append((matrix(pos, (float(i.get("yaw") or 0.0), 0.0, 0.0), sc), model))
         mine += 1
         if not any(k in model for k in NO_CLEAR):
-            out["clear"].extend(clear_discs(model, pos, float(i.get("yaw") or 0.0), sc, size, reach, box))
+            discs = clear_discs(model, pos, float(i.get("yaw") or 0.0), sc, size, reach, box)
+            out["clear"].extend(discs)
+            if not is_plant(model):
+                out["studio_clear"].extend(discs)
     if mine:
         out["files"] += 1
         log(f"Studio: {mine:,} objects you placed are built into the map.")
