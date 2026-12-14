@@ -1,10 +1,12 @@
 # PyInstaller recipe for DownBad Atlas.  Build with:  pyinstaller atlas.spec --noconfirm
 # Produces dist/DownBadAtlas/ (a folder with DownBadAtlas.exe), which the installer script then wraps.
+import os
+EXTRA = [("atlas/edition.txt", "atlas")] if os.path.exists("atlas/edition.txt") else []   # the public map generator ships one
 a = Analysis(
     ["run_atlas.py"],
     pathex=["."],
     datas=[("atlas/ui", "atlas/ui"), ("atlas/data", "atlas/data"),
-           ("atlas/templates", "atlas/templates"), ("atlas/packs", "atlas/packs")],
+           ("atlas/templates", "atlas/templates"), ("atlas/packs", "atlas/packs")] + EXTRA,
     hiddenimports=["winreg", "atlas.nature", "atlas.landform", "atlas.region", "atlas.networks", "atlas.story"],
     excludes=["tkinter", "matplotlib", "scipy", "pandas", "pytest", "IPython"],
     noarchive=False,

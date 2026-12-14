@@ -28,16 +28,25 @@ def _vnum(v):
 
 
 def check_update():
-    """Ask GitHub once whether a newer Atlas has been released. Silent when offline. Sends nothing about the user."""
+    """Ask GitHub once whether a newer Atlas has been released. Silent when offline. Sends nothing about the user.
+    Both editions publish from one repository: DownBad's Atlas uses tags like v1.19.5, the public map generator
+    gen-v1.19.5, and each only looks at its own."""
     import urllib.request
     try:
-        req = urllib.request.Request(f"https://api.github.com/repos/{_dirs.UPDATE_REPO}/releases/latest",
+        req = urllib.request.Request(f"https://api.github.com/repos/{_dirs.UPDATE_REPO}/releases?per_page=30",
                                      headers={"User-Agent": "DownBadAtlas/" + pipeline.VERSION, "Accept": "application/vnd.github+json"})
         with urllib.request.urlopen(req, timeout=8) as r:
-            rel = json.loads(r.read().decode())
-        tag = str(rel.get("tag_name") or "")
-        if tag and _vnum(tag) > _vnum(pipeline.VERSION):
-            UPDATE.update(version=tag.lstrip("vV"), url=str(rel.get("html_url") or f"https://github.com/{_dirs.UPDATE_REPO}/releases/latest"))
+            rels = json.loads(r.read().decode())
+        mine = (lambda t: t.lower().startswith("gen-v")) if _dirs.PUBLIC else (lambda t: t[:1] in "vV")
+        best = None
+        for rel in rels:
+            tag = str(rel.get("tag_name") or "")
+            if rel.get("draft") or rel.get("prerelease") or not mine(tag):
+                continue
+            if best is None or _vnum(tag.split("v", 1)[-1]) > _vnum(best[0].split("v", 1)[-1]):
+                best = (tag, rel)
+        if best and _vnum(best[0].split("v", 1)[-1]) > _vnum(pipeline.VERSION):
+            UPDATE.update(version=best[0].split("v", 1)[-1], url=str(best[1].get("html_url") or f"https://github.com/{_dirs.UPDATE_REPO}/releases"))
     except Exception:
         pass
 
@@ -243,6 +252,15 @@ def public_settings(s):
                 asset_folders=s.get("asset_folders") or "", work_drive=s.get("work_drive") or "P:\\", tools_dir=s.get("tools_dir") or "", game_dir=s.get("game_dir") or "")
 
 
+# What the free public map generator leaves out: the AI planner, the 3D Studio and Architect hand-off, map wipes,
+# learning places from other maps, and painting by hand. It shapes land, ground and trees from its own settings.
+_PRIVATE = ("/studio", "/api/studio", "/api/plan", "/api/wipe", "/api/harvest", "/api/places", "/api/paint", "/api/tile")
+
+
+def _private_only(path):
+    return any(path == p or path.startswith(p + "/") for p in _PRIVATE)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -277,8 +295,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _do_get(self):
         path = self.path.split("?")[0]
+        if _dirs.PUBLIC and _private_only(path):
+            return self._send(dict(error="Not part of this version of Atlas."), 404)
         if path in ("/", "/index.html"):
-            with open(os.path.join(HERE, "ui", "index.html"), "rb") as f:
+            with open(os.path.join(HERE, "ui", "public.html" if _dirs.PUBLIC else "index.html"), "rb") as f:
                 return self._send(f.read(), ctype="text/html; charset=utf-8")
         if path == "/studio":
             with open(os.path.join(HERE, "ui", "studio.html"), "rb") as f:
@@ -445,6 +465,8 @@ class Handler(BaseHTTPRequestHandler):
     def _do_post(self):
         if self.headers.get("Host", "").split(":")[0] not in ("127.0.0.1", "localhost"):
             return self._send(dict(error="forbidden"), 403)
+        if _dirs.PUBLIC and _private_only(self.path.split("?")[0]):
+            return self._send(dict(error="Not part of this version of Atlas."), 404)
         if self.path.startswith("/api/studio/changes"):
             try:
                 cls = painter._cls(parse_qs(urlparse(self.path).query).get("cls", [""])[0])
@@ -827,7 +849,8 @@ def _open(url):
     webbrowser.open(url)
 
 
-def main(port=8765, open_browser=True):
+def main(port=None, open_browser=True):
+    port = port or _dirs.PORT
     frozen = _dirs.FROZEN
     if frozen:
         _start_log()
@@ -859,7 +882,7 @@ def main(port=8765, open_browser=True):
             continue
     if srv is None:
         print("Could not open a local port. Close other copies of Atlas and try again.")
-        _message("Atlas could not start: ports 8765 to 8774 on this PC are all in use by other programs.")
+        _message(f"Atlas could not start: ports {port} to {port + 9} on this PC are all in use by other programs.")
         return
     if os.environ.get("ATLAS_NO_BROWSER"):
         open_browser = False

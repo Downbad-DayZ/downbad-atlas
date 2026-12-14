@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.19.5"
+VERSION = "1.19.6"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "snow", "mods")
@@ -44,11 +44,12 @@ def clean_spec(spec):
     s.update({k: v for k, v in spec.items() if k in s and k != "terrain"})
     s["terrain"].update(spec.get("terrain") or {})
     want = int(s["size_m"])
-    s["size_m"] = 15360 if want >= 15000 else 10240 if want >= 10240 else 5120
-    # The game only loads a map whose height grid and ground-texture grid are both powers of two. 5 and 10 km fit
-    # that with 10 m cells; 15.36 km needs 7.5 m cells (2048 across), which is how Chernarus itself is built.
+    s["size_m"] = (20480 if want >= 20000 else 15360 if want >= 15000 else 10240 if want >= 10240
+                   else 5120 if want >= 5000 else 2560)
+    # The game only loads a map whose height grid and ground-texture grid are both powers of two. 2.5, 5, 10 and
+    # 20 km fit that with 10 m cells; 15.36 km needs 7.5 m cells (2048 across), which is how Chernarus itself is built.
     s["grid"] = 2048 if s["size_m"] == 15360 else s["size_m"] // 10
-    if spec.get("fine_land") is True and s["size_m"] < 15360:
+    if spec.get("fine_land") is True and s["size_m"] < 15360 and s["size_m"] != 20480:
         s["grid"] *= 2          # 5 m between heights instead of 10: copied places keep the shape of their ground
     s["fine_land"] = spec.get("fine_land") is True
     s["seed"] = int(s.get("seed") or 1)
@@ -62,6 +63,12 @@ def clean_spec(spec):
     s["builds"] = [dict(b) for b in (spec.get("builds") or []) if isinstance(b, dict) and b.get("id")][:400]
     if isinstance(spec.get("leave_out"), list):
         s["leave_out"] = [k for k in spec["leave_out"] if k in ("rail", "lights", "power", "rocks", "trees")]
+    # the public generator: no roads, and streams and hill lakes chosen directly (without the town planner)
+    if spec.get("no_roads") is True:
+        s["no_roads"] = True
+    if isinstance(spec.get("water"), dict):
+        s["water"] = dict(lakes=int(max(0, min(12, int(spec["water"].get("lakes") or 0)))),
+                          streams=int(max(0, min(12, int(spec["water"].get("streams") or 0)))))
     if "lakes_n" in spec:
         s["lakes_n"] = spec["lakes_n"]
     s["land_only"] = spec.get("land_only", True) is not False   # Atlas shapes the land; people build the places
@@ -353,6 +360,11 @@ def _make_world(spec, log=print):
         assign_places(spec)
     else:
         _region.COSTS.clear(); _region.WET["mask"] = None
+        if isinstance(spec.get("water"), dict) and (spec["water"].get("lakes") or spec["water"].get("streams")):
+            from . import networks as _net
+            spec["region"] = dict(spec.get("region") or {}, plan=False, water=True,
+                                  lakes=spec["water"]["lakes"], streams=spec["water"]["streams"])
+            _net.water(h, spec, log)        # lakes in the hills and streams down to the sea, chosen directly
     locs = locations.place_locations(h, spec, log)
     by_key = {(p["map"], p["x"], p["z"]): p for p in real_places()}
     for l in locs:
@@ -407,7 +419,7 @@ def _make_world(spec, log=print):
     fit_copied_ground(h, spec, locs, log)
     own = _places.as_sites(spec, h.shape[0])
     spec["_own_sites"] = own
-    rds = roads.build_roads(h, locs + own, spec["size_m"], log)      # the road network reaches your builds too
+    rds = [] if spec.get("no_roads") else roads.build_roads(h, locs + own, spec["size_m"], log)      # the road network reaches your builds too
     from . import nature as _nature
     spec["_biomes"] = _nature.biome_field(h, spec)      # several biomes: where each one is
     from .populate import _smooth_line
@@ -478,6 +490,10 @@ def _crowding(locs, builds):
 def _heights(h, m):
     """The land as a small grid of whole metres (row 0 = north), for the 3D view of a proposed layout."""
     n = h.shape[0]
+    if n % m == 0 and n > m:        # an even step: average each block, so the small grid has no stair-step pattern
+        k = n // m
+        g = h[:m * k, :m * k].reshape(m, k, m, k).mean(axis=(1, 3))
+        return dict(heights=np.round(g).astype(int).tolist(), heights_n=m)
     idx = (np.arange(m) * (n - 1) / (m - 1)).round().astype(int)
     return dict(heights=np.round(h[idx][:, idx]).astype(int).tolist(), heights_n=m)
 
@@ -500,7 +516,7 @@ def option(spec, seed, px=640):
                            radius=round(float(l.get("radius") or 100)), turn=float((l.get("place") or {}).get("turn") or 0.0),
                            copied=bool(l.get("place"))) for l in locs],
                 notes=[t for t in lines if t.startswith("Places:")] + _crowding(locs, s.get("_builds") or []), lakes=[[round(v, 1) for v in l] for l in (s.get("_lakes") or [])],
-                **(_heights(h, 160) if spec.get("_want_heights") else {}))
+                **(_heights(h, int(spec["_want_heights"]) if isinstance(spec.get("_want_heights"), int) and 64 <= int(spec["_want_heights"]) <= 512 else 160) if spec.get("_want_heights") else {}))
 
 
 class Job:

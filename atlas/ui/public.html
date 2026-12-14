@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DownBad Atlas · DayZ map generator</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0B0D0C;--panel:#0F1211;--card:#131715;--well:#161B19;--line:#222826;--line2:#2E3532;--text:#E8EAE6;--soft:#B9C1BB;--mute:#9AA39C;--acc:#F07A2A;--acc2:#F59A55;--accink:#1A0E05;--ok:#5FBF77;--bad:#E26A5A;
+--head:'Space Grotesk',system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,Consolas,monospace}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.4 Inter,system-ui,sans-serif}
+button{font:inherit;cursor:pointer;color:inherit}
+button:disabled{cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc2);outline-offset:2px}
+.app{height:100vh;min-height:640px;display:flex;flex-direction:column}
+header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:12px 22px;border-bottom:1px solid var(--line);background:var(--panel)}
+.brand{display:flex;align-items:center;gap:12px}
+.brand b{font-family:var(--head);font-size:17px;letter-spacing:.08em}
+.brand span{display:block;font-size:12px;color:var(--mute)}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid var(--line2);border-radius:999px;font-size:12px;color:var(--soft);background:transparent}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+.dot.bad{background:var(--bad)}
+.iconbtn{width:44px;height:44px;border-radius:10px;border:1px solid var(--line2);background:transparent;color:var(--soft);display:flex;align-items:center;justify-content:center}
+.body{display:flex;flex:1;min-height:0}
+aside{flex:0 0 400px;max-width:420px;overflow-y:auto;padding:18px 22px 28px;border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;gap:22px}
+aside::-webkit-scrollbar{width:10px}aside::-webkit-scrollbar-thumb{background:#252C29;border-radius:6px}
+section{display:flex;flex-direction:column;gap:10px}
+h2{margin:0;font:600 12px var(--head);letter-spacing:.14em;color:var(--mute)}
+.lab{font-size:13px}
+.lab small{color:var(--mute);font-size:12px}
+.presets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.preset{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:10px;min-height:76px;border-radius:10px;text-align:left;background:var(--well);border:1px solid #2A312E}
+.preset[aria-pressed=true]{background:#1F1610;border-color:var(--acc)}
+.preset .sw{display:block;width:100%;height:8px;border-radius:4px}
+.preset b{font-size:13px}.preset span{font-size:11px;color:var(--mute)}
+.seg{display:grid;gap:4px;padding:4px;background:var(--well);border-radius:10px}
+.seg button{height:36px;border-radius:7px;border:0;background:transparent;color:var(--soft);font-size:13px;font-weight:600;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.seg button[aria-pressed=true]{background:var(--acc);color:var(--accink)}
+.seg button:disabled{opacity:.35}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{height:34px;padding:0 12px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid #2A312E;background:var(--well);color:var(--soft)}
+.chip[aria-pressed=true]{border-color:var(--acc);background:#1F1610;color:var(--acc2)}
+.slider{display:flex;flex-direction:column;gap:4px}
+.slider .row{display:flex;justify-content:space-between;font-size:13px}
+.slider output{font-family:var(--mono);color:var(--acc2)}
+input[type=range]{width:100%;accent-color:var(--acc);margin:0;height:22px}
+.toggle{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.toggle .t{display:flex;flex-direction:column;gap:2px}
+.toggle .t small{font-size:12px;color:var(--mute)}
+.switch{flex:none;width:52px;height:30px;border-radius:15px;border:0;padding:3px;display:flex;background:var(--line2);justify-content:flex-start}
+.switch[aria-checked=true]{background:var(--acc);justify-content:flex-end}
+.switch:disabled{opacity:.4}
+.switch i{width:24px;height:24px;border-radius:50%;background:#F4F5F2;display:block}
+.note{margin:0;padding:8px 10px;border-radius:8px;background:#1D2421;color:#C9D6EE;font-size:12px;line-height:1.45}
+.warn{display:flex;gap:10px;padding:10px 12px;border-radius:8px;background:#2A1C10;border:1px solid #6B4520;color:#F3D3B5;font-size:12px;line-height:1.5}
+.box{padding:14px;border-radius:12px;border:1px solid #2A312E;background:var(--card);display:flex;flex-direction:column;gap:10px}
+.mix{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--well)}
+.mixlab{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--soft)}
+.grounds{display:flex;flex-wrap:wrap;gap:6px}
+.grounds span{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border-radius:999px;background:var(--well);border:1px solid #2A312E;font-size:12px}
+.grounds i{width:10px;height:10px;border-radius:3px;display:block}
+main{flex:1;min-width:0;padding:18px 22px;display:flex;flex-direction:column;gap:12px}
+.mapbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+.mapwrap{position:relative;flex:1;min-height:300px;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:#10191C;display:flex;align-items:center;justify-content:center}
+.mapwrap img,.mapwrap canvas{max-width:100%;max-height:100%;aspect-ratio:1/1;height:100%;object-fit:contain;image-rendering:auto}
+.tag{position:absolute;padding:10px 12px;border-radius:10px;background:rgba(11,13,12,.84)}
+.tag b{display:block;font-family:var(--head);font-size:15px}
+.tag span{font-family:var(--mono);font-size:12px;color:var(--soft)}
+.busy{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(11,13,12,.35)}
+.busy.on{display:flex}
+.spin{width:38px;height:38px;border-radius:50%;border:3px solid rgba(255,255,255,.15);border-top-color:var(--acc);animation:sp 0.8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.stat{padding:12px 14px;border-radius:12px;background:var(--card);border:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
+.stat span{font-size:12px;color:var(--mute)}.stat b{font:600 20px var(--head)}
+footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:12px 22px;border-top:1px solid var(--line);background:var(--panel)}
+.fl{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.field{height:42px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--well);color:var(--text);font:14px var(--mono)}
+.ghost{height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line2);background:transparent;color:var(--soft);font-size:13px}
+.play{height:48px;padding:0 20px;border-radius:12px;border:1px solid var(--line2);background:transparent;font-weight:600;color:var(--text)}
+.play:disabled{color:#6F7771}
+.go{height:48px;padding:0 28px;border-radius:12px;border:0;background:var(--acc);color:var(--accink);font:700 16px var(--head);letter-spacing:.04em}
+.go:disabled{opacity:.5}
+.overlay{position:fixed;inset:0;background:rgba(5,6,6,.72);display:none;align-items:center;justify-content:center;z-index:20;padding:20px}
+.overlay.on{display:flex}
+.dlg{width:min(720px,100%);max-height:90vh;overflow:auto;background:var(--panel);border:1px solid var(--line2);border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:14px}
+.dlg h3{margin:0;font:700 20px var(--head)}
+.step{display:flex;gap:12px;padding:12px;border-radius:10px;background:var(--card);border:1px solid var(--line)}
+.step .st{flex:none;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:var(--accink);background:var(--ok)}
+.step.no .st{background:var(--bad)}
+.step b{display:block;margin-bottom:2px}.step p{margin:0;font-size:13px;color:var(--soft)}
+.bar{height:10px;border-radius:5px;background:var(--well);overflow:hidden}.bar i{display:block;height:100%;background:var(--acc);width:0;transition:width .4s}
+.log{font:12px/1.5 var(--mono);color:var(--soft);background:#0A0C0B;border:1px solid var(--line);border-radius:10px;padding:10px;height:220px;overflow:auto;white-space:pre-wrap}
+.modrow{display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px;background:var(--card);border:1px solid var(--line)}
+.modrow label{flex:1;display:flex;align-items:center;gap:10px}
+.modrow input{width:18px;height:18px;accent-color:var(--acc)}
+.small{font-size:12px;color:var(--mute)}
+.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);padding:10px 14px;border-radius:10px;background:#1F2522;border:1px solid var(--line2);font-size:13px;display:none;z-index:30}
+.toast.on{display:block}
+@media (max-width:900px){.body{flex-direction:column}aside{flex:none;max-width:none;border-right:0;border-bottom:1px solid var(--line)}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.mapwrap{min-height:420px}}
+</style>
+</head>
+<body>
+<div class="app">
+<header>
+  <div class="brand">
+    <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="7" fill="#F07A2A"/><path d="M8 23 L14 12 L18 18 L21 14 L26 23 Z" fill="#1A0E05"/><circle cx="23" cy="10" r="2.4" fill="#1A0E05"/></svg>
+    <div><b>DOWNBAD ATLAS</b><span>DayZ map generator · terrain, ground textures and trees</span></div>
+  </div>
+  <div class="fl">
+    <button class="pill" id="toolsPill" title="What Atlas needs on this PC"><span class="dot" id="toolsDot"></span><span id="toolsText">Checking setup…</span></button>
+    <span class="pill" id="assetPill">Vanilla assets only</span>
+    <span class="pill" id="verPill"></span>
+    <button class="iconbtn" id="quitBtn" aria-label="Quit Atlas" title="Quit Atlas"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg></button>
+  </div>
+</header>
+
+<div class="body">
+<aside>
+  <section>
+    <h2>1 · STYLE</h2>
+    <div class="presets" id="presets"></div>
+    <div class="lab">Climates on this map <small>· pick 1 to 5, warmest goes south</small></div>
+    <div class="chips" id="climates"></div>
+    <p class="note" id="climNote" hidden></p>
+  </section>
+
+  <section>
+    <h2>2 · SIZE AND SHAPE</h2>
+    <div class="lab">Map size</div>
+    <div class="seg" id="size" style="grid-template-columns:repeat(5,minmax(0,1fr))"></div>
+    <div class="lab">Landform</div>
+    <div class="seg" id="style" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div>
+    <div class="lab">Coastline</div>
+    <div class="seg" id="coast" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div>
+    <div class="lab">Beaches</div>
+    <div class="seg" id="beaches" style="grid-template-columns:repeat(3,minmax(0,1fr))"></div>
+    <div class="toggle"><div class="t"><span class="lab">Fine terrain detail</span><small id="fineSub">Heights every 5 m instead of 10 m (up to 10 km maps)</small></div><button class="switch" role="switch" id="fine" aria-label="Fine terrain detail"><i></i></button></div>
+  </section>
+
+  <section>
+    <h2>3 · TERRAIN</h2>
+    <div class="lab">Mountain layout</div>
+    <div class="seg" id="mountains" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div>
+    <div id="terrainSliders"></div>
+  </section>
+
+  <section>
+    <h2>4 · WATER</h2>
+    <div class="toggle"><div class="t"><span class="lab">Main river</span><small>One big river from the hills to the sea, with lakes along it</small></div><button class="switch" role="switch" id="river" aria-label="Main river"><i></i></button></div>
+    <div id="waterSliders"></div>
+  </section>
+
+  <section>
+    <h2>5 · GROUND AND TREES</h2>
+    <div class="lab">Ground textures</div>
+    <div class="seg" id="ground" style="grid-template-columns:repeat(3,minmax(0,1fr))"></div>
+    <div class="grounds" id="groundChips"></div>
+    <div id="forestSliders"></div>
+    <div class="lab">Tree mix</div>
+    <div class="mix" id="mix"></div>
+    <div class="mixlab" id="mixlab"></div>
+    <div class="toggle"><div class="t"><span class="lab">Trees and bushes</span><small>Off gives bare land, for planting by hand</small></div><button class="switch" role="switch" id="trees" aria-label="Trees and bushes"><i></i></button></div>
+    <div class="toggle"><div class="t"><span class="lab">Rocks and boulders</span><small>Cliffs and stones on steep ground</small></div><button class="switch" role="switch" id="rocks" aria-label="Rocks and boulders"><i></i></button></div>
+  </section>
+
+  <section class="box">
+    <div class="toggle"><div class="t"><span style="font-weight:600">Add trees and rocks from mods</span><small>Off: vanilla DayZ only, nothing extra to install</small></div><button class="switch" role="switch" id="mods" aria-label="Add trees and rocks from mods"><i></i></button></div>
+    <div id="modsPanel" hidden>
+      <div class="warn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#F59A55" stroke-width="2" aria-hidden="true" style="flex:none;margin-top:1px"><path d="M12 3 2 21h20L12 3z"/><path d="M12 10v5M12 18h.01"/></svg>
+      <span>Only use mod assets you have permission to use. Every player and server will need those mods loaded, and the map's Workshop page must list them as requirements.</span></div>
+      <div id="modList" class="small" style="margin:10px 0"></div>
+      <button class="ghost" id="chooseMods" style="width:100%;border-style:dashed">Choose mods…</button>
+    </div>
+  </section>
+</aside>
+
+<main>
+  <div class="mapbar">
+    <div class="seg" id="layer" style="grid-template-columns:repeat(2,minmax(0,1fr));width:220px"></div>
+    <span class="small" id="previewNote">Preview updates as you change settings</span>
+  </div>
+  <div class="mapwrap" id="mapwrap">
+    <img id="mapImg" alt="Preview of the map" hidden>
+    <canvas id="mapCanvas" width="640" height="640" hidden aria-label="Height map of the map"></canvas>
+    <div class="tag" style="left:14px;top:14px"><b id="mapName">New map</b><span id="mapLine"></span></div>
+    <div class="tag" style="right:14px;bottom:14px;display:flex;align-items:center;gap:10px"><span id="scaleBar" style="display:block;width:80px;height:5px;border:1px solid #E8EAE6;border-top:0"></span><span id="scaleText">1 km</span></div>
+    <div class="busy" id="busy"><div class="spin" role="status" aria-label="Drawing the preview"></div></div>
+  </div>
+  <div class="stats">
+    <div class="stat"><span>Land</span><b id="stLand">–</b></div>
+    <div class="stat"><span>Highest point</span><b id="stHigh">–</b></div>
+    <div class="stat"><span>Map size</span><b id="stSize">–</b></div>
+    <div class="stat"><span>Build time</span><b id="stEta">–</b></div>
+  </div>
+</main>
+</div>
+
+<footer>
+  <div class="fl">
+    <label class="fl small" for="name">Name <input class="field" id="name" value="New Map" maxlength="40" style="width:170px;font-family:Inter,system-ui,sans-serif"></label>
+    <label class="fl small" for="seed">Seed <input class="field" id="seed" inputmode="numeric" style="width:100px"></label>
+    <button class="iconbtn" id="dice" aria-label="New random seed" title="New random seed"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/><circle cx="16" cy="16" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg></button>
+    <button class="ghost" id="copyCode" title="Copy a code that rebuilds these exact settings">Copy map code</button>
+    <button class="ghost" id="pasteCode">Use a code…</button>
+  </div>
+  <div class="fl">
+    <button class="ghost" id="openOut">Output folder</button>
+    <button class="play" id="playBtn" disabled>Play</button>
+    <button class="go" id="buildBtn">BUILD MAP</button>
+  </div>
+</footer>
+</div>
+
+<div class="overlay" id="setupDlg" role="dialog" aria-modal="true" aria-labelledby="setupTitle">
+  <div class="dlg">
+    <h3 id="setupTitle">Before your first map</h3>
+    <p class="small" style="margin:0">Atlas packs maps with Bohemia's own free tools. Each line below turns green when it's ready.</p>
+    <div id="steps" style="display:flex;flex-direction:column;gap:8px"></div>
+    <details class="box" id="folders"><summary style="cursor:pointer;font-weight:600">Folders (only if Atlas did not find them)</summary>
+      <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
+        <label class="small">DayZ game folder (holds DayZ_x64.exe)<input class="field" id="fGame" style="width:100%;margin-top:4px;font-family:Inter,system-ui"></label>
+        <label class="small">DayZ Tools folder<input class="field" id="fTools" style="width:100%;margin-top:4px;font-family:Inter,system-ui"></label>
+        <label class="small">Work drive<input class="field" id="fDrive" style="width:100%;margin-top:4px;font-family:Inter,system-ui" placeholder="P:\"></label>
+        <label class="small">Where finished maps go<input class="field" id="fOut" style="width:100%;margin-top:4px;font-family:Inter,system-ui"></label>
+        <button class="ghost" id="fSave" style="align-self:flex-start">Save folders</button>
+      </div></details>
+    <div class="fl" style="justify-content:flex-end"><button class="ghost" id="setupClose">Close</button><button class="go" id="setupCheck" style="height:44px;font-size:14px">CHECK AGAIN</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="buildDlg" role="dialog" aria-modal="true" aria-labelledby="buildTitle">
+  <div class="dlg">
+    <h3 id="buildTitle">Building your map</h3>
+    <div class="bar"><i id="buildBar"></i></div>
+    <div class="small" id="buildPct">Starting…</div>
+    <div class="log" id="buildLog" aria-live="polite"></div>
+    <div class="fl" style="justify-content:flex-end"><button class="ghost" id="buildHide">Hide</button><button class="go" id="buildPlay" style="height:44px;font-size:14px" hidden>PLAY THE MAP</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="modDlg" role="dialog" aria-modal="true" aria-labelledby="modTitle">
+  <div class="dlg">
+    <h3 id="modTitle">Trees and rocks from mods</h3>
+    <div class="warn"><span>Use only mods whose authors allow their models in other maps. Atlas will not copy any mod's files into your map: players load the mods themselves.</span></div>
+    <div class="lab">Mods Atlas has already read</div>
+    <div id="libMods" style="display:flex;flex-direction:column;gap:6px"></div>
+    <div class="lab">Mods installed in DayZ</div>
+    <p class="small" style="margin:0">Tick mods to read their trees and rocks. Each one is unpacked to the P: work drive, which can take a few minutes for big mods.</p>
+    <div id="instMods" style="display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto"></div>
+    <div class="fl" style="justify-content:flex-end"><button class="ghost" id="modClose">Close</button><button class="go" id="modAdd" style="height:44px;font-size:14px">READ TICKED MODS</button></div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const SIZES = [[2560, '2.5 km'], [5120, '5 km'], [10240, '10 km'], [15360, '15 km'], [20480, '20 km']];
+const STYLES = [['island', 'Island'], ['coastal', 'Coastal'], ['inland', 'Inland'], ['archipelago', 'Islands'], ['peninsula', 'Peninsula'], ['twin', 'Twin isles'], ['bay', 'Bay']];
+const COASTS = [['smooth', 'Smooth'], ['normal', 'Normal'], ['rugged', 'Rugged'], ['fjords', 'Fjords']];
+const BEACHES = [['narrow', 'Narrow'], ['normal', 'Normal'], ['wide', 'Wide']];
+const MOUNTS = [['rolling', 'Rolling'], ['spine', 'Spine'], ['edge', 'Edge'], ['massif', 'Massif'], ['scattered', 'Scattered'], ['plateau', 'Plateau'], ['lowland', 'Lowland']];
+const GROUNDS = [['auto', 'Match climate'], ['chernarus', 'Chernarus'], ['tropical', 'Tropical']];
+const CLIMATES = [['tropical', 'Tropical'], ['dry', 'Dry'], ['temperate', 'Temperate'], ['northern', 'Northern'], ['snow', 'Snow']];
+const PRESETS = [
+  { id: 'chernarus', name: 'Chernarus', sub: 'Temperate', c: ['#5C703E', '#2E4628', '#787468'], set: { clim: ['temperate'], style: 'coastal', coast: 'normal', beaches: 'normal', mountains: 'rolling', land: 60, height: 380, rugged: 5, forest: 45, ground: 'chernarus' } },
+  { id: 'livonia', name: 'Livonia', sub: 'Northern', c: ['#4E6436', '#24381F', '#8A7F5E'], set: { clim: ['northern'], style: 'inland', coast: 'smooth', beaches: 'narrow', mountains: 'rolling', land: 100, height: 260, rugged: 4, forest: 60, ground: 'chernarus' } },
+  { id: 'sakhal', name: 'Sakhal', sub: 'Snow · DLC', c: ['#DDE3E6', '#3F5560', '#7D8A8E'], set: { clim: ['snow'], style: 'island', coast: 'rugged', beaches: 'narrow', mountains: 'massif', land: 55, height: 700, rugged: 7, forest: 25, ground: 'auto' } },
+  { id: 'arid', name: 'Arid', sub: 'Dry scrub', c: ['#A88A58', '#6E6A42', '#8C7356'], set: { clim: ['dry'], style: 'coastal', coast: 'smooth', beaches: 'wide', mountains: 'plateau', land: 65, height: 300, rugged: 4, forest: 12, ground: 'auto' } },
+  { id: 'tropical', name: 'Tropical', sub: 'Jungle · mods', c: ['#3F7A3A', '#1E4A24', '#C9B47E'], set: { clim: ['tropical'], style: 'island', coast: 'rugged', beaches: 'wide', mountains: 'spine', land: 50, height: 600, rugged: 6, forest: 70, ground: 'tropical' } },
+  { id: 'islands', name: 'Islands', sub: 'Many small', c: ['#2E5A62', '#5C703E', '#C9B47E'], set: { clim: ['temperate'], style: 'archipelago', coast: 'rugged', beaches: 'wide', mountains: 'scattered', land: 40, height: 280, rugged: 5, forest: 40, ground: 'auto' } },
+];
+const GROUND_SWATCH = {
+  temperate: [['Meadow', '#6E8446'], ['Forest floor', '#3E4A2A'], ['Rock', '#7A776C'], ['Beach', '#C2AF84']],
+  northern: [['Grass', '#5E7438'], ['Moss', '#3F5A2E'], ['Gravel', '#8A8475'], ['Mud', '#5A4A36']],
+  tropical: [['Jungle floor', '#3C5A2C'], ['Grass', '#5E8A3E'], ['Sand', '#D3C08E'], ['Rock', '#6E6A5E']],
+  dry: [['Dry grass', '#A8935C'], ['Dirt', '#8A6E4E'], ['Rock', '#8E8676'], ['Sand', '#CDB689']],
+  snow: [['Snow', '#E6EBEE'], ['Tundra', '#6E7A5E'], ['Rock', '#6A7074'], ['Ice', '#BFD3DC']],
+};
+const TREE_MIX = {
+  temperate: [['Conifer', 55, '#2F5A3A'], ['Broadleaf', 45, '#6E9A4A']],
+  northern: [['Conifer', 75, '#2F5A3A'], ['Birch', 25, '#C8CCC4']],
+  tropical: [['Palm and jungle (mods)', 70, '#C9A24A'], ['Broadleaf', 30, '#6E9A4A']],
+  dry: [['Dry trees and dead wood', 70, '#9A8A4E'], ['Broadleaf', 30, '#6E9A4A']],
+  snow: [['Conifer', 85, '#2F5A3A'], ['Birch', 15, '#C8CCC4']],
+};
+
+const S = { preset: 'chernarus', clim: ['temperate'], size: 5120, style: 'coastal', coast: 'normal', beaches: 'normal', fine: false,
+  mountains: 'rolling', land: 60, height: 380, rugged: 5, rocksAmt: 1.0, river: true, streams: 3, lakes: 2,
+  ground: 'chernarus', forest: 45, trees: true, rocks: true, mods: false, layer: 'terrain', seed: 1 + Math.floor(Math.random() * 99998), name: 'New Map' };
+let STATUS = null, LAST = null, BUILT = null;
+
+function seg(el, opts, key, onPick) {
+  el.innerHTML = '';
+  for (const [v, l] of opts) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = l; b.title = l; b.setAttribute('aria-pressed', String(S[key] === v));
+    b.onclick = () => { S[key] = v; if (onPick) onPick(v); render(); changed(); };
+    el.appendChild(b);
+  }
+}
+function sw(id, key) {
+  const b = $(id); b.setAttribute('aria-checked', String(!!S[key]));
+  b.onclick = () => { S[key] = !S[key]; render(); changed(); };
+}
+function slider(host, key, label, min, max, step, fmt, sub) {
+  const w = document.createElement('label'); w.className = 'slider';
+  w.innerHTML = `<span class="row"><span>${label}${sub ? ` <small class="small">${sub}</small>` : ''}</span><output></output></span><input type="range" min="${min}" max="${max}" step="${step}">`;
+  const inp = w.querySelector('input'), out = w.querySelector('output');
+  inp.value = S[key]; out.textContent = fmt(S[key]);
+  inp.oninput = () => { S[key] = Number(inp.value); out.textContent = fmt(S[key]); changed(); };
+  w.sync = () => { inp.value = S[key]; out.textContent = fmt(S[key]); };
+  host.appendChild(w); return w;
+}
+const SL = [];
+function buildSliders() {
+  SL.push(slider($('terrainSliders'), 'land', 'Land coverage', 10, 100, 1, (v) => v + '%'));
+  SL.push(slider($('terrainSliders'), 'height', 'Highest peak', 60, 1200, 10, (v) => v + ' m'));
+  SL.push(slider($('terrainSliders'), 'rugged', 'Ruggedness', 0, 10, 1, (v) => v + ' / 10'));
+  SL.push(slider($('terrainSliders'), 'rocksAmt', 'Rock outcrops', 0, 2, 0.1, (v) => v === 0 ? 'None' : v < 0.7 ? 'Few' : v <= 1.3 ? 'Normal' : 'Many'));
+  SL.push(slider($('waterSliders'), 'streams', 'Streams', 0, 12, 1, (v) => String(v)));
+  SL.push(slider($('waterSliders'), 'lakes', 'Lakes in the hills', 0, 12, 1, (v) => String(v)));
+  SL.push(slider($('forestSliders'), 'forest', 'Forest cover', 0, 90, 1, (v) => v + '%'));
+}
+
+function render() {
+  const pre = $('presets'); pre.innerHTML = '';
+  for (const p of PRESETS) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'preset'; b.setAttribute('aria-pressed', String(S.preset === p.id));
+    b.innerHTML = `<span class="sw" style="background:linear-gradient(90deg,${p.c[0]} 0 40%,${p.c[1]} 40% 75%,${p.c[2]} 75%)"></span><b>${p.name}</b><span>${p.sub}</span>`;
+    b.onclick = () => { S.preset = p.id; Object.assign(S, JSON.parse(JSON.stringify(p.set))); SL.forEach((s) => s.sync()); render(); changed(); };
+    pre.appendChild(b);
+  }
+  const cl = $('climates'); cl.innerHTML = '';
+  for (const [k, l] of CLIMATES) {
+    const on = S.clim.includes(k); const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.textContent = l; b.setAttribute('aria-pressed', String(on));
+    b.onclick = () => { const n = on ? S.clim.filter((x) => x !== k) : S.clim.concat(k); if (n.length) { S.clim = CLIMATES.map((c) => c[0]).filter((c) => n.includes(c)); S.preset = ''; render(); changed(); } };
+    cl.appendChild(b);
+  }
+  const notes = [];
+  if (S.clim.includes('snow')) notes.push('Snow ground and trees come with the Frostline DLC (Sakhal). Players without it will see plain grey ground.');
+  if (S.clim.includes('tropical') && !S.mods) notes.push('Vanilla DayZ has no palms or jungle trees. Turn on "Add trees and rocks from mods" and read a mod that has them, or Atlas plants broadleaf trees instead.');
+  if (S.clim.includes('dry') && !S.mods) notes.push('Dry country uses the few dry and dead trees DayZ has. A mod with acacia or olive trees makes it look much better.');
+  $('climNote').hidden = !notes.length; $('climNote').textContent = notes.join(' ');
+  seg($('size'), SIZES.map(([v, l]) => [v, l]), 'size', () => { if (S.size > 10240) S.fine = false; });
+  seg($('style'), STYLES, 'style'); seg($('coast'), COASTS, 'coast'); seg($('beaches'), BEACHES, 'beaches');
+  seg($('mountains'), MOUNTS, 'mountains'); seg($('ground'), GROUNDS, 'ground');
+  seg($('layer'), [['terrain', 'Terrain'], ['height', 'Height']], 'layer', () => draw());
+  $('fine').disabled = S.size > 10240; if (S.size > 10240) S.fine = false;
+  sw('fine', 'fine'); sw('river', 'river'); sw('trees', 'trees'); sw('rocks', 'rocks'); sw('mods', 'mods');
+  $('modsPanel').hidden = !S.mods; $('assetPill').textContent = S.mods ? 'Vanilla + mod assets' : 'Vanilla assets only';
+  const main = S.clim[Math.floor((S.clim.length - 1) / 2)];
+  const gr = S.ground === 'chernarus' ? 'temperate' : S.ground === 'tropical' ? 'tropical' : main;
+  $('groundChips').innerHTML = GROUND_SWATCH[gr].map(([n, c]) => `<span><i style="background:${c}"></i>${n}</span>`).join('');
+  const mx = S.clim.flatMap((c) => TREE_MIX[c].map(([l, v, col]) => [l, v / S.clim.length, col]));
+  const merged = {}; for (const [l, v, c] of mx) { merged[l] = merged[l] || [0, c]; merged[l][0] += v; }
+  const ent = Object.entries(merged);
+  $('mix').innerHTML = S.trees ? ent.map(([l, [v, c]]) => `<span style="width:${v}%;background:${c}"></span>`).join('') : '';
+  $('mixlab').textContent = S.trees ? ent.map(([l, [v]]) => `${l} ${Math.round(v)}%`).join(' · ') : 'No trees';
+  $('seed').value = S.seed; $('name').value = S.name;
+  const km = S.size / 1024;
+  $('mapName').textContent = S.name;
+  $('mapLine').textContent = `${fmtKm(S.size)} × ${fmtKm(S.size)} · seed ${S.seed}`;
+  $('stSize').textContent = fmtKm(S.size);
+  $('stEta').textContent = S.size <= 2560 ? '≈ 4 min' : S.size <= 5120 ? '≈ 6 min' : S.size <= 10240 ? '≈ 12 min' : S.size <= 15360 ? '≈ 25 min' : '≈ 40 min';
+  const px = $('mapwrap').clientHeight || 600; const kmPx = px / (S.size / 1000);
+  let unit = 1; for (const u of [0.5, 1, 2, 5]) { if (kmPx * u >= 60) { unit = u; break; } unit = u; }
+  $('scaleBar').style.width = Math.round(kmPx * unit) + 'px'; $('scaleText').textContent = unit < 1 ? '500 m' : unit + ' km';
+  $('playBtn').disabled = !BUILT;
+}
+const fmtKm = (m) => (m / 1024 % 1 ? (m / 1024).toFixed(1) : m / 1024) + ' km';
+
+function spec() {
+  const t = { style: S.style, coast: S.coast, beaches: S.beaches, mountains: S.mountains, river: S.river,
+    land_percent: S.land, max_height_m: S.height, ruggedness: S.rugged, forest_percent: S.trees ? S.forest : 0,
+    biome: S.clim[0], gen: 2 };
+  if (S.clim.length > 1) t.biomes = S.clim.slice();
+  if (S.ground !== 'auto') t.ground = S.ground;
+  const leave = ['rail', 'lights', 'power']; if (!S.trees) leave.push('trees'); if (!S.rocks) leave.push('rocks');
+  return { name: S.name || 'New Map', size_m: S.size, seed: S.seed, fine_land: S.fine, terrain: t, land_only: true, no_roads: true,
+    locations: [], builds: [], rock_scale: S.rocks ? S.rocksAmt : 0, leave_out: leave, water: { lakes: S.lakes, streams: S.streams } };
+}
+
+let timer = null, seq = 0;
+function changed() { render(); clearTimeout(timer); timer = setTimeout(preview, 350); }
+async function preview() {
+  const my = ++seq; $('busy').classList.add('on');
+  $('previewNote').textContent = S.size >= 15360 ? 'Big maps take up to 15 seconds to preview' : 'Preview updates as you change settings';
+  try {
+    const sp = spec(); sp._want_heights = 256;
+    const r = await api('/api/option', { spec: sp, seed: S.seed, px: 900 });
+    if (my !== seq) return;
+    if (r.error) { toast(r.error); return; }
+    LAST = r; draw();
+    const landKm2 = (S.size / 1000) ** 2 * r.land / 100;
+    $('stLand').textContent = `${landKm2 < 10 ? landKm2.toFixed(1) : Math.round(landKm2)} km²`;
+    $('stHigh').textContent = `${r.highest} m`;
+  } catch (e) { if (my === seq) toast('The preview could not be made: ' + e.message); }
+  finally { if (my === seq) $('busy').classList.remove('on'); }
+}
+function draw() {
+  if (!LAST) return;
+  const img = $('mapImg'), cv = $('mapCanvas');
+  if (S.layer === 'terrain' || !LAST.heights) { img.src = LAST.image; img.hidden = false; cv.hidden = true; return; }
+  const g = LAST.heights, n = LAST.heights_n, top = Math.max(1, LAST.highest);
+  const small = document.createElement('canvas'); small.width = small.height = n;
+  const cx = small.getContext('2d'), im = cx.createImageData(n, n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const h = g[j][i], k = (j * n + i) * 4;
+    let c;
+    if (h <= 0) { const d = Math.min(1, -h / 40); c = [24 - 8 * d, 52 - 22 * d, 66 - 20 * d]; }
+    else { const t = Math.min(1, h / top); const stops = [[0, [196, 186, 140]], [0.08, [104, 138, 78]], [0.35, [74, 110, 58]], [0.6, [132, 118, 92]], [0.85, [176, 170, 160]], [1, [240, 240, 236]]];
+      let a = stops[0], b = stops[stops.length - 1]; for (let q = 0; q < stops.length - 1; q++) if (t >= stops[q][0] && t <= stops[q + 1][0]) { a = stops[q]; b = stops[q + 1]; break; }
+      const u = (t - a[0]) / Math.max(1e-6, b[0] - a[0]); c = a[1].map((v, z) => v + (b[1][z] - v) * u);
+      const e = j > 0 && i > 0 ? (g[j][i] - g[j - 1][i - 1]) : 0; const sh = Math.max(0.6, Math.min(1.35, 1 + e / 25)); c = c.map((v) => v * sh); }
+    im.data[k] = c[0]; im.data[k + 1] = c[1]; im.data[k + 2] = c[2]; im.data[k + 3] = 255;
+  }
+  cx.putImageData(im, 0, 0);
+  const ctx = cv.getContext('2d'); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.clearRect(0, 0, cv.width, cv.height); ctx.drawImage(small, 0, 0, cv.width, cv.height);
+  img.hidden = true; cv.hidden = false;
+}
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({ error: `Atlas answered ${r.status}` }));
+  if (!r.ok && !j.error) j.error = `Atlas answered ${r.status}`;
+  return j;
+}
+function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 5000); }
+
+// ---- setup
+async function status() {
+  STATUS = await api('/api/status');
+  $('verPill').textContent = 'v' + (STATUS.version || '');
+  const steps = STATUS.steps || []; const bad = steps.filter((s) => !s.ok);
+  $('toolsDot').className = 'dot' + (bad.length ? ' bad' : '');
+  $('toolsText').textContent = bad.length ? `${bad.length} setup step${bad.length > 1 ? 's' : ''} left` : 'Ready to build';
+  $('steps').innerHTML = steps.map((s) => `<div class="step${s.ok ? '' : ' no'}"><span class="st" aria-hidden="true">${s.ok ? '✓' : '!'}</span><div><b>${esc(s.title)}</b><p>${esc(s.ok ? (s.found || 'Done') : s.how.replace(/open Settings and paste/g, 'open Folders below and paste').replace(/"DayZ game folder"/g, 'the DayZ game folder box'))}</p></div></div>`).join('');
+  if (STATUS.update && STATUS.update.version) { $('verPill').textContent = `v${STATUS.version} · update ${STATUS.update.version}`; }
+  renderLibMods();
+  const st = STATUS.settings || {};
+  if (document.activeElement.tagName !== 'INPUT') { $('fGame').value = st.game_dir || ''; $('fTools').value = st.tools_dir || ''; $('fDrive').value = st.work_drive || 'P:\\'; $('fOut').value = st.output_dir || ''; }
+  return bad.length === 0;
+}
+const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+$('fSave').onclick = async () => { const r = await api('/api/settings', { game_dir: $('fGame').value, tools_dir: $('fTools').value, work_drive: $('fDrive').value, output_dir: $('fOut').value }); if (r.error) toast(r.error); else { await status(); toast('Folders saved.'); } };
+$('toolsPill').onclick = () => $('setupDlg').classList.add('on');
+$('setupClose').onclick = () => $('setupDlg').classList.remove('on');
+$('setupCheck').onclick = async () => { if (await status()) { $('setupDlg').classList.remove('on'); toast('Everything is ready.'); } };
+
+// ---- mods
+function renderLibMods() {
+  const libs = (STATUS && STATUS.mod_assets) || [];
+  const vanilla = (m) => /^(dz|vanilla|dayz)$/i.test(m.name || '');
+  const own = libs.filter((m) => !vanilla(m));
+  $('modList').textContent = own.length ? `Using: ${own.filter((m) => m.on).map((m) => m.name).join(', ') || 'none ticked'}` : 'No mods read yet.';
+  $('libMods').innerHTML = own.length ? own.map((m, i) => `<div class="modrow"><label><input type="checkbox" data-lib="${esc(m.name)}" ${m.on ? 'checked' : ''}> <span>${esc(m.name)}</span></label><span class="small">${esc(Object.entries(m.by_role || {}).map(([k, v]) => v + ' ' + k).slice(0, 3).join(', '))}</span></div>`).join('') : '<span class="small">None yet.</span>';
+  $('libMods').querySelectorAll('input[data-lib]').forEach((cb) => cb.onchange = saveModChoice);
+}
+async function saveModChoice() {
+  const libs = (STATUS && STATUS.mod_assets) || [];
+  const off = libs.filter((m) => { const cb = $('libMods').querySelector(`input[data-lib="${CSS.escape(m.name)}"]`); return cb && !cb.checked; }).map((m) => m.name);
+  await api('/api/settings', { mods_off: off.concat(S.mods ? [] : []), mod_trees: S.mods, mod_share: S.mods ? 50 : 0 });
+  await status();
+}
+$('chooseMods').onclick = async () => {
+  $('modDlg').classList.add('on'); $('instMods').innerHTML = '<span class="small">Looking for installed mods…</span>';
+  const r = await api('/api/mods'); const mods = r.mods || [];
+  $('instMods').innerHTML = mods.length ? mods.map((m) => `<div class="modrow"><label><input type="checkbox" data-path="${esc(m.path)}"> <span>${esc(m.name)}</span></label><span class="small">${m.pbos} pbo</span></div>`).join('')
+    : '<span class="small">No Workshop mods found. Subscribe to a mod in Steam and start the DayZ Launcher once, then try again.</span>';
+};
+$('modClose').onclick = () => $('modDlg').classList.remove('on');
+$('modAdd').onclick = async () => {
+  const picks = [...$('instMods').querySelectorAll('input[data-path]:checked')].map((c) => c.dataset.path);
+  if (!picks.length) { toast('Tick at least one mod first.'); return; }
+  $('modDlg').classList.remove('on');
+  for (const p of picks) { const r = await api('/api/unpack', { path: p, everything: false }); if (r.error) { toast(r.error); return; } await follow(`Reading ${p.split(/[\\/]/).pop()}`); }
+  const r = await api('/api/scan', {}); if (r.error) { toast(r.error); return; }
+  await follow('Scanning trees and rocks');
+  await api('/api/settings', { mod_trees: true, mod_share: 50 }); await status(); toast('Mods read. Their trees and rocks will be mixed in.');
+};
+$('mods').addEventListener('click', () => api('/api/settings', { mod_trees: S.mods, mod_share: S.mods ? 50 : 0 }));
+
+// ---- build
+async function follow(title) {
+  $('buildTitle').textContent = title; $('buildLog').textContent = ''; $('buildPlay').hidden = true; $('buildDlg').classList.add('on');
+  let since = 0;
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const j = await api('/api/job?since=' + since);
+    if (j.lines && j.lines.length) { $('buildLog').textContent += j.lines.join('\n') + '\n'; $('buildLog').scrollTop = 1e9; since = j.count || since + j.lines.length; }
+    $('buildBar').style.width = Math.round(100 * (j.progress || 0)) + '%';
+    $('buildPct').textContent = j.running ? `${Math.round(100 * (j.progress || 0))}%` : (j.error ? 'Stopped' : 'Done');
+    if (!j.running) {
+      if (j.error) { $('buildPct').textContent = 'Stopped: ' + j.error; return null; }
+      return j.result;
+    }
+  }
+}
+$('buildBtn').onclick = async () => {
+  if (!(await status())) { $('setupDlg').classList.add('on'); return; }
+  $('buildBtn').disabled = true;
+  try {
+    const r = await api('/api/build', { spec: spec() });
+    if (r.error) { toast(r.error); return; }
+    const res = await follow(`Building ${S.name}`);
+    if (res && res.class_name) { BUILT = res.class_name; $('buildTitle').textContent = `${S.name} is ready`; $('buildPlay').hidden = false; render(); }
+  } finally { $('buildBtn').disabled = false; }
+};
+async function play() { if (!BUILT) return; const r = await api('/api/open', { what: 'play', cls: BUILT }); if (r && r.error) toast(r.error); else toast('Starting DayZ… hold E to fly, C jumps between spots.'); }
+$('playBtn').onclick = play; $('buildPlay').onclick = () => { $('buildDlg').classList.remove('on'); play(); };
+$('buildHide').onclick = () => $('buildDlg').classList.remove('on');
+$('openOut').onclick = async () => { const r = await api('/api/openfolder', { what: 'output' }); if (r.error) toast(r.error); };
+$('quitBtn').onclick = async () => { const r = await api('/api/quit', {}); if (r.error) toast(r.error); else document.body.innerHTML = '<p style="padding:40px;font-family:system-ui">Atlas has closed. You can close this window.</p>'; };
+
+// ---- seed, name, codes
+$('dice').onclick = () => { S.seed = 1 + Math.floor(Math.random() * 99998); changed(); };
+$('seed').onchange = () => { const v = parseInt($('seed').value, 10); if (v > 0) { S.seed = v; changed(); } else render(); };
+$('name').onchange = () => { S.name = ($('name').value || 'New Map').replace(/[^\w \-]/g, '').slice(0, 40) || 'New Map'; render(); };
+const CODE_KEYS = ['clim', 'size', 'style', 'coast', 'beaches', 'fine', 'mountains', 'land', 'height', 'rugged', 'rocksAmt', 'river', 'streams', 'lakes', 'ground', 'forest', 'trees', 'rocks', 'seed'];
+$('copyCode').onclick = async () => {
+  const code = 'ATLAS1-' + btoa(JSON.stringify(CODE_KEYS.map((k) => S[k]))).replace(/=+$/, '');
+  try { await navigator.clipboard.writeText(code); toast('Map code copied. Anyone with Atlas can paste it to get this exact map.'); } catch { prompt('Copy this map code:', code); }
+};
+$('pasteCode').onclick = () => {
+  const c = (prompt('Paste a map code (starts with ATLAS1-):') || '').trim(); if (!c) return;
+  try { const v = JSON.parse(atob(c.replace(/^ATLAS1-/, ''))); CODE_KEYS.forEach((k, i) => { if (v[i] !== undefined) S[k] = v[i]; }); S.preset = ''; SL.forEach((s) => s.sync()); changed(); toast('Settings loaded from the code.'); }
+  catch { toast('That code is not a valid map code.'); }
+};
+window.addEventListener('resize', () => render());
+
+buildSliders(); render(); preview();
+status().then((ok) => { if (!ok) $('setupDlg').classList.add('on'); }).catch(() => toast('Atlas is not answering. Start it again.'));
+</script>
+</body>
+</html>

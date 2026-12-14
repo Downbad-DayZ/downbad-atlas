@@ -1,0 +1,101 @@
+name: Build map generator installer (public)
+
+# The free public map generator: the same program with atlas/edition.txt saying "public".
+# Runs when a tag like gen-v1.19.6 is pushed, or by hand from the Actions tab (builds without publishing).
+on:
+  push:
+    tags: ["gen-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install build tools
+        run: python -m pip install --upgrade pip numpy pillow pyinstaller
+
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path atlas/pipeline.py -Pattern '^VERSION = "(.+)"').Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Atlas version $v"
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "gen-v$v") {
+            Write-Error "The tag is $env:GITHUB_REF_NAME but atlas/pipeline.py says VERSION = $v. Make them match (tag gen-v$v)."
+            exit 1
+          }
+
+      - name: Check the window shortcut can be made
+        shell: pwsh
+        run: |
+          $env:ATLAS_LNK = "$env:RUNNER_TEMP\Atlas window.lnk"; $env:ATLAS_BROWSER = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"; $env:ATLAS_ARGS = "--app=http://127.0.0.1:8780/ --window-size=1500,950"
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command '$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:ATLAS_LNK);$s.TargetPath=$env:ATLAS_BROWSER;$s.Arguments=$env:ATLAS_ARGS;$s.Save()'
+          if (-not (Test-Path $env:ATLAS_LNK)) { Write-Error "The shortcut was not made."; exit 1 }
+          $r = (New-Object -ComObject WScript.Shell).CreateShortcut($env:ATLAS_LNK); Write-Host $r.TargetPath $r.Arguments
+          if ($r.Arguments -notmatch "--app=http://127.0.0.1:8780/") { Write-Error "The shortcut lost its arguments."; exit 1 }
+
+      - name: Check the server mission writer
+        run: python tests/check_mission.py "${{ runner.temp }}/mission_check"
+
+      - name: Mark this build as the public edition
+        run: Set-Content -Path atlas/edition.txt -Value "public" -NoNewline
+        shell: pwsh
+
+      - name: Build program folder
+        run: pyinstaller atlas.spec --noconfirm
+
+      - name: Start the built program and check it answers
+        shell: pwsh
+        run: |
+          $env:ATLAS_NO_BROWSER = "1"
+          $env:ATLAS_DATA_DIR = "$env:RUNNER_TEMP\atlasdata_public"
+          Start-Process -FilePath "dist\DownBadAtlas\DownBadAtlas.exe"
+          $ok = $false
+          foreach ($i in 1..30) {
+            Start-Sleep -Seconds 2
+            try {
+              $s = Invoke-RestMethod "http://127.0.0.1:8780/api/status" -TimeoutSec 5
+              if ($s.version -eq "${{ steps.ver.outputs.version }}" -and $s.installed) { $ok = $true; break }
+            } catch { }
+          }
+          if (Test-Path "$env:ATLAS_DATA_DIR\atlas_log.txt") { Get-Content "$env:ATLAS_DATA_DIR\atlas_log.txt" }
+          if (-not $ok) { Write-Error "The built program did not start."; exit 1 }
+          $page = Invoke-WebRequest "http://127.0.0.1:8780/" -UseBasicParsing
+          if ($page.Content -notmatch "DayZ map generator") { Write-Error "The map generator screen did not load."; exit 1 }
+          try { Invoke-WebRequest "http://127.0.0.1:8780/studio" -UseBasicParsing | Out-Null; Write-Error "The 3D Studio must not be in the public edition."; exit 1 } catch { Write-Host "Studio is left out, as it should be." }
+          $opt = Invoke-RestMethod "http://127.0.0.1:8780/api/option" -Method Post -ContentType "application/json" -Body (@{ spec = @{ name = "CI Test"; size_m = 2560; land_only = $true; no_roads = $true; water = @{ lakes = 1; streams = 2 }; terrain = @{ style = "island"; biome = "temperate"; coast = "rugged"; mountains = "spine" } }; seed = 3; px = 200 } | ConvertTo-Json -Depth 5) -TimeoutSec 300
+          if ($opt.error -or -not $opt.image) { Write-Error "Making a preview failed: $($opt.error)"; exit 1 }
+          Invoke-RestMethod "http://127.0.0.1:8780/api/quit" -Method Post -ContentType "application/json" -Body "{}" | Out-Null
+          Write-Host "Built program starts, serves its screens and quits."
+
+      - name: Build map generator installer (public)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" installer\atlas-public.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DownBadAtlas-MapGenerator-Setup
+          path: dist/DownBadAtlas-MapGenerator-Setup.exe
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: DownBad Atlas map generator ${{ steps.ver.outputs.version }}
+          files: dist/DownBadAtlas-MapGenerator-Setup.exe
+          make_latest: false
+          generate_release_notes: true

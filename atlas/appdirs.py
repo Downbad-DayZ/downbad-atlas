@@ -13,8 +13,28 @@ import sys
 
 FROZEN = bool(getattr(sys, "frozen", False))
 RES_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _edition():
+    """'public' for the free map generator anyone can download, 'private' for DownBad's own Atlas. Set by an
+    edition.txt next to this file (the public installer ships one) or the ATLAS_EDITION environment variable."""
+    e = (os.environ.get("ATLAS_EDITION") or "").strip().lower()
+    if not e:
+        try:
+            with open(os.path.join(RES_DIR, "edition.txt"), encoding="utf-8-sig") as f:
+                e = f.read().strip().lower()
+        except OSError:
+            e = ""
+    return "public" if e == "public" else "private"
+
+
+EDITION = _edition()
+PUBLIC = EDITION == "public"
 # The GitHub repository that publishes the installer. Used only to tell people a newer version is out.
 UPDATE_REPO = "Downbad-DayZ/downbad-atlas"
+# The public generator has its own port and data folder, so it can run beside DownBad's own Atlas.
+PORT = 8780 if PUBLIC else 8765
+DATA_NAME = "DownBadAtlasMaps" if PUBLIC else "DownBadAtlas"
 
 
 def _data_dir():
@@ -31,7 +51,7 @@ def _data_dir():
     except OSError:
         pass
     drive = os.environ.get("SystemDrive") or "C:"
-    return os.path.join(drive + os.sep, "DownBadAtlas") if sys.platform == "win32" else os.path.join(os.path.expanduser("~"), "DownBadAtlas")
+    return os.path.join(drive + os.sep, DATA_NAME) if sys.platform == "win32" else os.path.join(os.path.expanduser("~"), DATA_NAME)
 
 
 DATA_DIR = _data_dir()
