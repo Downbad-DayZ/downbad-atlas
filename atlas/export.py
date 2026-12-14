@@ -108,6 +108,14 @@ def check_layers(work_drive, log):
             for k, nm in enumerate(_surface.GROUNDS["snow"]["layers"]):
                 if 7 * b + k < len(LAYERS):
                     LAYERS[7 * b + k] = nm
+    desert_at = [b for b, nm in enumerate(_surface.SETS) if nm == "desert"] or ([0] if _surface.GROUND.get("name") == "desert" else [])
+    if desert_at:
+        if not _surface.GROUNDS["desert"].get("resolved"):
+            _surface.resolve_desert(listing["surfaces_takistan"], log)
+        for b in desert_at:            # the desert set's real Nasdara names
+            for k, nm in enumerate(_surface.GROUNDS["desert"]["layers"]):
+                if 7 * b + k < len(LAYERS):
+                    LAYERS[7 * b + k] = nm
     from . import ground as _ground
     for i, name in enumerate(LAYERS):
         if name in _ground.NAMES:   # your own texture: its files travel with the map

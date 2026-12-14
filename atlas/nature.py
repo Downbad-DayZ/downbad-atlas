@@ -315,9 +315,14 @@ ROCK_SMALL = ("stone1", "stone2", "stone3", "stone4", "stone5", "stone6", "stone
               "stone6_moss", "stone7_moss", "stone8_moss", "stone9_moss", "stone10_moss")
 
 
-def _rock_models(cat, names, snow):
+def _rock_models(cat, names, snow, sand=False):
     out = []
     for n in names:
+        if sand:      # Nasdara's sandstone (the Badlands DLC, DZ\rocks_takistan); the stock rock where it has none
+            m = cat.by_stem.get(n.replace("rock_", "rock_sand_", 1) if n.startswith("rock_") else n + "_sand")
+            if m is not None and m["p"].startswith("dz\\rocks"):
+                out.append(m)
+                continue
         m = cat.by_stem.get(("snow_" + n) if snow else n) or (None if snow else None)
         if m is None and snow:
             m = cat.by_stem.get(n + "_snow")
@@ -341,6 +346,11 @@ def natural_rocks(objs, cat, occ, spec, rng, log, locs=()):
     names = biome_list(spec)
     rugged = float(np.clip((spec.get("terrain") or {}).get("ruggedness", 5), 0, 10)) / 10.0
     made = 0
+    lo = spec.get("leave_out")
+    amount = float(np.clip(float(spec.get("rock_scale", 1.0) or 0.0), 0.0, 2.5))
+    if (isinstance(lo, (list, tuple)) and "rocks" in lo) or amount <= 0.0:
+        log("Rocks: none, as asked.")
+        return 0
 
     def slope_at(xs, zs):
         n = h.shape[0]
@@ -357,14 +367,14 @@ def natural_rocks(objs, cat, occ, spec, rng, log, locs=()):
     for step, s0, s1, chance, big, b0, b1 in plans:
         xs, zs = _grid(size_m, step, rng)
         s = slope_at(xs, zs)
-        ok = (s >= s0) & (s < s1) & (objs.ground(xs, zs) > 1.0) & (rng.random(len(xs)) < chance)
+        ok = (s >= s0) & (s < s1) & (objs.ground(xs, zs) > 1.0) & (rng.random(len(xs)) < min(0.95, chance * amount))
         ok &= _away(xs, zs, locs, grow=1.1, extra=10.0) & ~occ.lookup(xs, zs)
         ok &= (xs > 8) & (xs < size_m - 8) & (zs > 8) & (zs < size_m - 8)
         xs, zs = xs[ok], zs[ok]
         bio = biome_at(field, size_m, xs, zs)
         for bi, biome in enumerate(names):
             sel = bio == bi
-            pool = _rock_models(cat, ROCK_BIG if big else ROCK_SMALL, biome == "snow")
+            pool = _rock_models(cat, ROCK_BIG if big else ROCK_SMALL, biome == "snow", sand=biome == "dry")
             if not pool or not sel.any():
                 continue
             for x, z in zip(xs[sel], zs[sel]):

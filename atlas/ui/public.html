@@ -265,27 +265,27 @@ const COASTS = [['smooth', 'Smooth'], ['normal', 'Normal'], ['rugged', 'Rugged']
 const BEACHES = [['narrow', 'Narrow'], ['normal', 'Normal'], ['wide', 'Wide']];
 const MOUNTS = [['rolling', 'Rolling'], ['spine', 'Spine'], ['edge', 'Edge'], ['massif', 'Massif'], ['scattered', 'Scattered'], ['plateau', 'Plateau'], ['lowland', 'Lowland']];
 const GROUNDS = [['auto', 'Match climate'], ['chernarus', 'Chernarus'], ['tropical', 'Tropical']];
-const CLIMATES = [['tropical', 'Tropical'], ['dry', 'Dry'], ['temperate', 'Temperate'], ['northern', 'Northern'], ['snow', 'Snow']];
+const CLIMATES = [['tropical', 'Tropical'], ['dry', 'Desert'], ['temperate', 'Temperate'], ['northern', 'Northern'], ['snow', 'Snow']];
 const PRESETS = [
-  { id: 'chernarus', name: 'Chernarus', sub: 'Temperate', c: ['#5C703E', '#2E4628', '#787468'], set: { clim: ['temperate'], style: 'coastal', coast: 'normal', beaches: 'normal', mountains: 'rolling', land: 60, height: 380, rugged: 5, forest: 45, ground: 'chernarus' } },
-  { id: 'livonia', name: 'Livonia', sub: 'Northern', c: ['#4E6436', '#24381F', '#8A7F5E'], set: { clim: ['northern'], style: 'inland', coast: 'smooth', beaches: 'narrow', mountains: 'rolling', land: 100, height: 260, rugged: 4, forest: 60, ground: 'chernarus' } },
-  { id: 'sakhal', name: 'Sakhal', sub: 'Snow · DLC', c: ['#DDE3E6', '#3F5560', '#7D8A8E'], set: { clim: ['snow'], style: 'island', coast: 'rugged', beaches: 'narrow', mountains: 'massif', land: 55, height: 700, rugged: 7, forest: 25, ground: 'auto' } },
-  { id: 'arid', name: 'Arid', sub: 'Dry scrub', c: ['#A88A58', '#6E6A42', '#8C7356'], set: { clim: ['dry'], style: 'coastal', coast: 'smooth', beaches: 'wide', mountains: 'plateau', land: 65, height: 300, rugged: 4, forest: 12, ground: 'auto' } },
-  { id: 'tropical', name: 'Tropical', sub: 'Jungle · mods', c: ['#3F7A3A', '#1E4A24', '#C9B47E'], set: { clim: ['tropical'], style: 'island', coast: 'rugged', beaches: 'wide', mountains: 'spine', land: 50, height: 600, rugged: 6, forest: 70, ground: 'tropical' } },
-  { id: 'islands', name: 'Islands', sub: 'Many small', c: ['#2E5A62', '#5C703E', '#C9B47E'], set: { clim: ['temperate'], style: 'archipelago', coast: 'rugged', beaches: 'wide', mountains: 'scattered', land: 40, height: 280, rugged: 5, forest: 40, ground: 'auto' } },
+  { id: 'chernarus', name: 'Chernarus', sub: 'Temperate', c: ['#5C703E', '#2E4628', '#787468'], set: { clim: ['temperate'], style: 'coastal', coast: 'normal', beaches: 'normal', mountains: 'rolling', land: 60, height: 380, rugged: 5, forest: 45, ground: 'chernarus', river: true, streams: 3, lakes: 2 } },
+  { id: 'livonia', name: 'Livonia', sub: 'Northern', c: ['#4E6436', '#24381F', '#8A7F5E'], set: { clim: ['northern'], style: 'inland', coast: 'smooth', beaches: 'narrow', mountains: 'rolling', land: 100, height: 260, rugged: 4, forest: 60, ground: 'chernarus', river: true, streams: 4, lakes: 5 } },
+  { id: 'sakhal', name: 'Sakhal', sub: 'Snow · DLC', c: ['#DDE3E6', '#3F5560', '#7D8A8E'], set: { clim: ['snow'], style: 'island', coast: 'rugged', beaches: 'narrow', mountains: 'massif', land: 55, height: 700, rugged: 7, forest: 25, ground: 'auto', river: false, streams: 4, lakes: 3 } },
+  { id: 'desert', name: 'Desert', sub: 'Nasdara · DLC', c: ['#D6C08C', '#A0805A', '#6E7A48'], set: { clim: ['dry'], style: 'inland', coast: 'smooth', beaches: 'wide', mountains: 'scattered', land: 100, height: 420, rugged: 6, forest: 10, ground: 'auto', river: false, streams: 2, lakes: 0 } },
+  { id: 'tropical', name: 'Tropical', sub: 'Jungle · mods', c: ['#3F7A3A', '#1E4A24', '#C9B47E'], set: { clim: ['tropical'], style: 'island', coast: 'rugged', beaches: 'wide', mountains: 'spine', land: 50, height: 600, rugged: 6, forest: 70, ground: 'tropical', river: true, streams: 5, lakes: 1 } },
+  { id: 'islands', name: 'Islands', sub: 'Many small', c: ['#2E5A62', '#5C703E', '#C9B47E'], set: { clim: ['temperate'], style: 'archipelago', coast: 'rugged', beaches: 'wide', mountains: 'scattered', land: 40, height: 280, rugged: 5, forest: 40, ground: 'auto', river: false, streams: 1, lakes: 0 } },
 ];
 const GROUND_SWATCH = {
   temperate: [['Meadow', '#6E8446'], ['Forest floor', '#3E4A2A'], ['Rock', '#7A776C'], ['Beach', '#C2AF84']],
   northern: [['Grass', '#5E7438'], ['Moss', '#3F5A2E'], ['Gravel', '#8A8475'], ['Mud', '#5A4A36']],
   tropical: [['Jungle floor', '#3C5A2C'], ['Grass', '#5E8A3E'], ['Sand', '#D3C08E'], ['Rock', '#6E6A5E']],
-  dry: [['Dry grass', '#A8935C'], ['Dirt', '#8A6E4E'], ['Rock', '#8E8676'], ['Sand', '#CDB689']],
+  dry: [['Sand', '#D6C296'], ['Dry earth', '#A0805A'], ['Scrub', '#AA9664'], ['Sandstone', '#96805F']],
   snow: [['Snow', '#E6EBEE'], ['Tundra', '#6E7A5E'], ['Rock', '#6A7074'], ['Ice', '#BFD3DC']],
 };
 const TREE_MIX = {
   temperate: [['Conifer', 55, '#2F5A3A'], ['Broadleaf', 45, '#6E9A4A']],
   northern: [['Conifer', 75, '#2F5A3A'], ['Birch', 25, '#C8CCC4']],
   tropical: [['Palm and jungle (mods)', 70, '#C9A24A'], ['Broadleaf', 30, '#6E9A4A']],
-  dry: [['Dry trees and dead wood', 70, '#9A8A4E'], ['Broadleaf', 30, '#6E9A4A']],
+  dry: [['Olive and date palm', 40, '#7E8A4A'], ['Turkish pine', 30, '#2F5A3A'], ['Ficus, poplar and plum', 30, '#6E9A4A']],
   snow: [['Conifer', 85, '#2F5A3A'], ['Birch', 15, '#C8CCC4']],
 };
 
@@ -344,7 +344,7 @@ function render() {
   const notes = [];
   if (S.clim.includes('snow')) notes.push('Snow ground and trees come with the Frostline DLC (Sakhal). Players without it will see plain grey ground.');
   if (S.clim.includes('tropical') && !S.mods) notes.push('Vanilla DayZ has no palms or jungle trees. Turn on "Add trees and rocks from mods" and read a mod that has them, or Atlas plants broadleaf trees instead.');
-  if (S.clim.includes('dry') && !S.mods) notes.push('Dry country uses the few dry and dead trees DayZ has. A mod with acacia or olive trees makes it look much better.');
+  if (S.clim.includes('dry')) notes.push('Desert ground, trees, cactus and sandstone come from Nasdara, in the Badlands DLC. Players without it will see grey ground and missing plants.');
   $('climNote').hidden = !notes.length; $('climNote').textContent = notes.join(' ');
   seg($('size'), SIZES.map(([v, l]) => [v, l]), 'size', () => { if (S.size > 10240) S.fine = false; });
   seg($('style'), STYLES, 'style'); seg($('coast'), COASTS, 'coast'); seg($('beaches'), BEACHES, 'beaches');

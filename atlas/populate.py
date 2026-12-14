@@ -957,6 +957,11 @@ def plant_forests(objs, cat, occ, forest_mask, cls, spec, rng, log, mod_trees=()
         rx = {"tropical": r"palm|cocos|coconut|banana|tropic|jungle|bamboo|ficus|mangrove|fern|_ju_|philodendron|paradise|monstera",
               "dry": r"acacia|olive|cypress|cupressus|juniper|dead|dry|cactus|pinuspinea|tamarix", "mods": r"."}[biome]
         picks = [m for m in lib_trees if re.search(rx, stem(m))]
+        if biome == "dry":
+            # Nasdara's own trees (the Badlands DLC, DZ\plants_takistan): olive, date palm, Turkish pine, ficus,
+            # poplar and plum. They come with the game, so a desert needs no mod.
+            desert = [m for m in cat.models if m["p"].startswith("dz\\plants_takistan\\tree\\")]
+            picks = desert + [m for m in picks if m not in desert]
         weights = {}
         if biome == "tropical" and picks:
             # every warm-climate tree the mods offer joins in. Each kind has a share for the coast and one for
@@ -989,6 +994,8 @@ def plant_forests(objs, cat, occ, forest_mask, cls, spec, rng, log, mod_trees=()
             spacing = {"tropical": 5.0, "dry": 8.5, "mods": 5.0}[biome] / dens ** 0.5
             brx = rx + (r"|pistaci|amygdal" if biome == "tropical" else "")
             lb = [m for m in lib_bushes if biome == "mods" or re.search(brx, stem(m))]
+            if biome == "dry":          # Nasdara's cactus, oleander, harmal and the rest
+                lb = [m for m in cat.models if m["p"].startswith("dz\\plants_takistan\\bush\\")] + lb
             if lb:
                 mod_bushes, share = lb, 1.0
             log(f"Forests: {biome} trees, {len(set(m['p'] for m in picks))} models from " + ", ".join(sorted({m.get('src', '?') for m in picks})))

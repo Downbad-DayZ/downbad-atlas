@@ -55,6 +55,21 @@ GROUNDS["northern"] = dict(
     colors=np.array([(120, 114, 96), (78, 66, 50), (58, 76, 42), (72, 84, 44), (34, 48, 30), (82, 80, 74), (96, 96, 94)],
                     dtype=np.float32),
     beach=1.6, water=((120, 136, 120), (26, 44, 60)))
+# Desert: Nasdara's ground textures (the Badlands DLC, kept in DZ\surfaces_takistan). Their exact names are looked up
+# on the work drive when the map is built (resolve_desert); until then the Chernarus textures stand in, so a PC
+# without Badlands still gets a dry-looking map from the colours and the stock ground.
+DESERT_ROLES = (r"pebble|gravel|shore|beach", r"dirt|soil|ground|clay", r"sand", r"dry|steppe|grass|scrub|bush",
+                r"dirt|soil|ground|clay", r"rock|cliff|stone", r"concrete|asphalt|tarmac")
+GROUNDS["desert"] = dict(
+    layers=["nasdara_sand", "cp_dirt", "cp_gravel", "cp_grass", "cp_dirt", "cp_rock", "cp_concrete1"],
+    colors=np.array([(214, 194, 150),   # pale shore sand
+                     (160, 128, 90),    # hard dry earth
+                     (204, 178, 128),   # open sand and gravel plain
+                     (170, 150, 100),   # dry grass and scrub
+                     (132, 112, 78),    # ground under olive groves and pines
+                     (150, 124, 96),    # sandstone
+                     (150, 150, 148)], dtype=np.float32),
+    beach=2.6, water=((96, 156, 150), (22, 58, 84)), resolved=False)
 GROUND = {"name": "chernarus", "beach": 1.6, "water": GROUNDS["chernarus"]["water"]}
 PALETTE = None        # (biomes, 7, 3) when the map has more than one biome, else None
 LAST_BIO = None       # biome number of every pixel of the last ground picture painted, for a map with several
@@ -67,6 +82,8 @@ def _set_for_biome(b, multi=False):
     northern part looks different from the temperate part; a one-biome northern map keeps the ground it always had."""
     if b in ("tropical", "snow"):
         return b
+    if b == "dry":
+        return "desert"
     return "northern" if (b == "northern" and multi) else "chernarus"
 
 
@@ -106,6 +123,32 @@ def resolve_snow(listing, log=lambda s: None):
     GROUNDS["snow"]["layers"] = out
     GROUNDS["snow"]["resolved"] = True
     log("Snow ground: Sakhal textures " + ", ".join(out))
+    return True
+
+
+def resolve_desert(listing, log=lambda s: None):
+    r"""Picks Nasdara's ground textures for the desert set from the files in DZ\surfaces_takistan\data\terrain:
+    a texture counts when its .rvmat, _ca.paa and _nopx.paa are all there."""
+    names = sorted({f[:-6] for f in listing if f.endswith(".rvmat")
+                    and f[:-6] + "_ca.paa" in listing and f[:-6] + "_nopx.paa" in listing})
+    if not names:
+        log("WARNING: Nasdara's ground textures (Badlands DLC) were not found on the work drive (DZ\\surfaces_takistan\\data\\terrain), "
+            "so the desert uses Chernarus textures close up. If you own Badlands, run Extract Game Data in DayZ Tools again.")
+        return False
+    import re as _re
+    chosen, used = [], set()
+    for i, rx in enumerate(DESERT_ROLES):
+        hits = sorted([n for n in names if _re.search(rx, n)], key=lambda n: (n in used and i != 4, len(n)))
+        pick = hits[0] if hits else None
+        chosen.append(pick)
+        if pick:
+            used.add(pick)
+    base = GROUNDS["desert"]["layers"]
+    sand = chosen[2] or chosen[0]
+    out = [c or (sand if sand and i in (0, 2, 3) else base[i]) for i, c in enumerate(chosen)]
+    GROUNDS["desert"]["layers"] = out
+    GROUNDS["desert"]["resolved"] = True
+    log("Desert ground: Nasdara textures " + ", ".join(out))
     return True
 
 
