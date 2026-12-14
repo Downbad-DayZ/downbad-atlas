@@ -269,7 +269,9 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
     from . import packs as _packs
     ours = set(_packs.tops())   # ready-made DownBad packs: already ours, written into the mod as they are
     plain_objects = list(world_objects)          # before any renaming, for the picture of the built map
-    used_packs = sorted({str(nm).split("\\")[0].lower() for _, nm in world_objects} & ours)
+    used_packs = {str(nm).split("\\")[0].lower() for _, nm in world_objects} & ours
+    # packs marked "always" go into every map, used or not, so their buildings can be placed in Architect
+    used_packs = sorted(used_packs | {t for t in ours if _packs.info(t).get("always")})
     original_models = sorted({str(nm).lower() for _, nm in world_objects if str(nm).split("\\")[0].lower() not in ({"dz"} | ours)})
     _b = lambda nm: nm
     if brand:
