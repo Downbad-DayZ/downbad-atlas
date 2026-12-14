@@ -71,6 +71,15 @@ def clean_spec(spec):
                           streams=int(max(0, min(12, int(spec["water"].get("streams") or 0)))))
     if "lakes_n" in spec:
         s["lakes_n"] = spec["lakes_n"]
+    if isinstance(spec.get("sculpt"), list):        # the terrain editor's brush strokes
+        s["sculpt"] = [list(st)[:5] for st in spec["sculpt"][:4000] if isinstance(st, (list, tuple)) and len(st) >= 5]
+    if isinstance(spec.get("spots"), dict):         # flat building spots, marked with a yellow X
+        sp_ = spec["spots"]
+        s["spots"] = dict(count=int(max(0, min(60, int(sp_.get("count") or 0)))),
+                          size=sp_.get("size") if sp_.get("size") in ("small", "medium", "large") else "medium",
+                          roads=sp_.get("roads") is True,
+                          removed=[[float(a), float(b)] for a, b in (sp_.get("removed") or [])[:500]],
+                          added=[[float(a), float(b)] for a, b in (sp_.get("added") or [])[:200]])
     s["land_only"] = spec.get("land_only", True) is not False   # Atlas shapes the land; people build the places
     if isinstance(spec.get("region"), dict):        # the region plan's options (region.DEFAULTS)
         from .region import DEFAULTS as _RD
@@ -365,6 +374,9 @@ def _make_world(spec, log=print):
             spec["region"] = dict(spec.get("region") or {}, plan=False, water=True,
                                   lakes=spec["water"]["lakes"], streams=spec["water"]["streams"])
             _net.water(h, spec, log)        # lakes in the hills and streams down to the sea, chosen directly
+    if spec.get("sculpt"):
+        from . import shaping as _shp
+        _shp.apply_strokes(h, spec, log)        # the terrain editor's brush strokes, in the order they were made
     locs = locations.place_locations(h, spec, log)
     by_key = {(p["map"], p["x"], p["z"]): p for p in real_places()}
     for l in locs:
@@ -418,8 +430,17 @@ def _make_world(spec, log=print):
     _places.carve_lakes(h, spec, log)
     fit_copied_ground(h, spec, locs, log)
     own = _places.as_sites(spec, h.shape[0])
+    spec["_lots"] = []
+    if spec.get("spots") and (spec["spots"].get("count") or spec["spots"].get("added")):
+        from . import shaping as _shp
+        spots = _shp.find_spots(h, spec, log)
+        _shp.level_spots(h, spec, spots, log)
+        own = own + _shp.as_sites(spots, spec["size_m"], h.shape[0])
+        spec["_locs"] = list(spec.get("_locs") or []) + [dict(x=s_["x"], z=s_["z"], radius=s_["r"]) for s_ in spots]
+        spec["_lots"] = _shp.as_lots(spots)
     spec["_own_sites"] = own
-    rds = [] if spec.get("no_roads") else roads.build_roads(h, locs + own, spec["size_m"], log)      # the road network reaches your builds too
+    want_roads = not spec.get("no_roads") or bool((spec.get("spots") or {}).get("roads") and spec.get("_lots"))
+    rds = roads.build_roads(h, locs + own, spec["size_m"], log) if want_roads else []      # the road network reaches your builds too
     from . import nature as _nature
     spec["_biomes"] = _nature.biome_field(h, spec)      # several biomes: where each one is
     from .populate import _smooth_line
@@ -515,6 +536,7 @@ def option(spec, seed, px=640):
                 locs=[dict(id=l["id"], name=l["name"], type=l["type"], x=round(float(l["x"]), 1), z=round(float(l["z"]), 1),
                            radius=round(float(l.get("radius") or 100)), turn=float((l.get("place") or {}).get("turn") or 0.0),
                            copied=bool(l.get("place"))) for l in locs],
+                lots=[dict(id=l_["id"], x=l_["x"], z=l_["z"], r=l_["r"]) for l_ in (s.get("_lots") or [])],
                 notes=[t for t in lines if t.startswith("Places:")] + _crowding(locs, s.get("_builds") or []), lakes=[[round(v, 1) for v in l] for l in (s.get("_lakes") or [])],
                 **(_heights(h, int(spec["_want_heights"]) if isinstance(spec.get("_want_heights"), int) and 64 <= int(spec["_want_heights"]) <= 512 else 160) if spec.get("_want_heights") else {}))
 
@@ -899,18 +921,18 @@ def run_build(spec, settings, job):
         job.progress = 0.62
         cls = proj["class_name"]
         spawn = export.spawn_point(locs, h, s["size_m"])
-        lots = (s.get("_wild") or {}).get("sites") or []
+        lots = (s.get("_wild") or {}).get("sites") or s.get("_lots") or []
         stops = list(locs) + [dict(x=t["x"], z=t["z"], name=f"{t['id']} {t['label']}") for t in lots]   # C in the test mission tours the lots
         mission = export.write_mission(out_dir, cls, spawn, stops)
         if lots:
             with open(os.path.join(out_dir, cls + "-building-lots.txt"), "w", encoding="utf-8") as fh:
-                fh.write(f"Building lots on {s['name']}: red X marks on the map. Position is X / Z in metres; size is the rough length x width of flat ground.\n\n")
+                fh.write(f"Building lots on {s['name']}: X marks on the map (yellow for building spots and big places, red for the rest). Position is X / Z in metres; size is the rough length x width of flat ground.\n\n")
                 for t in lots:
                     fh.write(f"{t['id']}  {t['label']:<46} {t['x']:>8.0f} / {t['z']:<8.0f} about {2 * t['a']:.0f} x {2 * t['b']:.0f} m   "
                              + ("yellow X, major place" if t.get("big") else "red X") + f", flat pad at {t.get('height', 0):.0f} m\n")
             with open(os.path.join(out_dir, cls + "-building-lots.json"), "w", encoding="utf-8") as fh:
                 json.dump(lots, fh, indent=1)
-            job.log(f"Building lots: {len(lots)} marked with a red X on the map and listed in {os.path.join(out_dir, cls + '-building-lots.txt')}")
+            job.log(f"Building lots: {len(lots)} marked with an X on the map and listed in {os.path.join(out_dir, cls + '-building-lots.txt')}")
         result = dict(class_name=cls, project=proj["root"], mission=mission, output=out_dir, log=log_path,
                       locations=loc_dir, objects=proj.get("objects", 0))
         if settings.get("server_mission", True) is not False:

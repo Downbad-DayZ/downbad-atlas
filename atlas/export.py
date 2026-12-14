@@ -340,7 +340,7 @@ def export_project(h, spec, locs, roads, work_drive, log=print, progress=lambda 
     # and once more with every building, wall, wreck and road piece drawn on it, for the painter and for
     # Architect's map (M). The ground itself keeps the clean picture.
     built = _built_picture(sat_im.convert("RGB"), plain_objects, library, size_m, log)
-    lots = (spec.get("_wild") or {}).get("sites") or []
+    lots = (spec.get("_wild") or {}).get("sites") or spec.get("_lots") or []    # building lots, or the generator's building spots
     _mark_lots(built, lots, size_m, 7, True)          # a small red X on every building lot, with its number
     built.save(os.path.join(d_src, "satellite_built.png"), compress_level=3)
     small = built.resize((4096, 4096), Image.BOX)

@@ -1980,6 +1980,9 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
         # what real maps have between their places: wrecks along the roads, power lines beside them, rock
         # breaking out of the steep ground. Before the forests, so the trees keep clear of all of it.
         all_sites = list(locs) + [dict(x=o["x"], z=o["z"], radius=o["radius"]) for o in (spec.get("_own_sites") or [])]
+        for o in spec.get("_own_sites") or []:     # nothing grows or stands on a levelled building spot
+            if str(o.get("id", "")).startswith("Y"):
+                occ.mark_disc(float(o["x"]), float(o["z"]), float(o["radius"]) * 1.1)
         _nature.road_wrecks(objs, cat, occ, roads, all_sites, spec, rng, log)
         _nature.power_lines(objs, cat, occ, roads, all_sites, spec, rng, log)
         _nature.natural_rocks(objs, cat, occ, spec, rng, log, all_sites)

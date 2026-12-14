@@ -11,6 +11,7 @@
 :root{--bg:#0B0D0C;--panel:#0F1211;--card:#131715;--well:#161B19;--line:#222826;--line2:#2E3532;--text:#E8EAE6;--soft:#B9C1BB;--mute:#9AA39C;--acc:#F07A2A;--acc2:#F59A55;--accink:#1A0E05;--ok:#5FBF77;--bad:#E26A5A;
 --head:'Space Grotesk',system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,Consolas,monospace}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.4 Inter,system-ui,sans-serif}
 button{font:inherit;cursor:pointer;color:inherit}
 button:disabled{cursor:not-allowed}
@@ -98,6 +99,17 @@ footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:w
 .modrow label{flex:1;display:flex;align-items:center;gap:10px}
 .modrow input{width:18px;height:18px;accent-color:var(--acc)}
 .small{font-size:12px;color:var(--mute)}
+.tabs{display:flex;gap:4px;padding:4px;background:var(--well);border-radius:10px}
+.tabs button{height:36px;padding:0 16px;border-radius:7px;border:0;background:transparent;color:var(--soft);font-weight:600}
+.tabs button[aria-selected=true]{background:var(--text);color:var(--bg)}
+.xmark{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border:0;background:transparent;padding:0;cursor:pointer}
+.xmark svg{display:block}
+.xmark span{position:absolute;left:24px;top:3px;font:600 11px var(--mono);color:#FFE38A;text-shadow:0 1px 2px #000}
+#marks{position:absolute;pointer-events:none}#marks .xmark{pointer-events:auto}
+.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.tools label{display:flex;align-items:center;gap:8px;font-size:13px}
+.tools input[type=range]{width:120px}
+#editWrap{cursor:crosshair}
 .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);padding:10px 14px;border-radius:10px;background:#1F2522;border:1px solid var(--line2);font-size:13px;display:none;z-index:30}
 .toast.on{display:block}
 @media (max-width:900px){.body{flex-direction:column}aside{flex:none;max-width:none;border-right:0;border-bottom:1px solid var(--line)}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.mapwrap{min-height:420px}}
@@ -167,6 +179,19 @@ footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:w
     <div class="toggle"><div class="t"><span class="lab">Rocks and boulders</span><small>Cliffs and stones on steep ground</small></div><button class="switch" role="switch" id="rocks" aria-label="Rocks and boulders"><i></i></button></div>
   </section>
 
+  <section>
+    <h2>6 · BUILDING SPOTS</h2>
+    <div class="toggle"><div class="t"><span class="lab">Flat spots for building</span><small>Levelled pads marked with a yellow X, on the preview and the in-game map</small></div><button class="switch" role="switch" id="spotsOn" aria-label="Flat spots for building"><i></i></button></div>
+    <div id="spotsPanel" hidden style="display:flex;flex-direction:column;gap:10px">
+      <div id="spotSliders"></div>
+      <div class="lab">Spot size</div>
+      <div class="seg" id="spotSize" style="grid-template-columns:repeat(3,minmax(0,1fr))"></div>
+      <div class="toggle"><div class="t"><span class="lab">Road routes</span><small>Bare, levelled road beds joining the spots, ready for your own roads</small></div><button class="switch" role="switch" id="spotRoads" aria-label="Road routes"><i></i></button></div>
+      <p class="note" style="margin:0">On the map: click a yellow X to remove it, click open land to add one.</p>
+      <button class="ghost" id="spotsReset">Undo all added and removed spots</button>
+    </div>
+  </section>
+
   <section class="box">
     <div class="toggle"><div class="t"><span style="font-weight:600">Add trees and rocks from mods</span><small>Off: vanilla DayZ only, nothing extra to install</small></div><button class="switch" role="switch" id="mods" aria-label="Add trees and rocks from mods"><i></i></button></div>
     <div id="modsPanel" hidden>
@@ -180,12 +205,28 @@ footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:w
 
 <main>
   <div class="mapbar">
-    <div class="seg" id="layer" style="grid-template-columns:repeat(2,minmax(0,1fr));width:220px"></div>
+    <div class="fl">
+      <div class="tabs" role="tablist" aria-label="View">
+        <button role="tab" id="tabMap" aria-selected="true">Map</button>
+        <button role="tab" id="tabEdit" aria-selected="false">Terrain editor</button>
+      </div>
+      <div class="seg" id="layer" style="grid-template-columns:repeat(2,minmax(0,1fr));width:200px"></div>
+    </div>
     <span class="small" id="previewNote">Preview updates as you change settings</span>
+  </div>
+  <div class="tools" id="editTools" hidden>
+    <div class="seg" id="brush" style="grid-template-columns:repeat(4,minmax(0,1fr));width:360px"></div>
+    <label>Size <input type="range" id="bSize" min="20" max="800" step="10"><output id="bSizeV" style="font-family:var(--mono);color:var(--acc2);min-width:52px"></output></label>
+    <label>Strength <input type="range" id="bStr" min="1" max="10" step="1"><output id="bStrV" style="font-family:var(--mono);color:var(--acc2)"></output></label>
+    <button class="ghost" id="undoStroke">Undo</button>
+    <button class="ghost" id="clearStrokes">Clear all</button>
+    <span class="small" id="strokeCount"></span>
   </div>
   <div class="mapwrap" id="mapwrap">
     <img id="mapImg" alt="Preview of the map" hidden>
     <canvas id="mapCanvas" width="640" height="640" hidden aria-label="Height map of the map"></canvas>
+    <div id="editWrap" hidden style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center"><canvas id="editCanvas" width="768" height="768" style="height:100%;max-width:100%;aspect-ratio:1/1;touch-action:none" aria-label="Terrain editor: drag on the land to shape it"></canvas><canvas id="brushCanvas" width="768" height="768" style="position:absolute;height:100%;max-width:100%;aspect-ratio:1/1;pointer-events:none"></canvas></div>
+    <div id="marks"></div>
     <div class="tag" style="left:14px;top:14px"><b id="mapName">New map</b><span id="mapLine"></span></div>
     <div class="tag" style="right:14px;bottom:14px;display:flex;align-items:center;gap:10px"><span id="scaleBar" style="display:block;width:80px;height:5px;border:1px solid #E8EAE6;border-top:0"></span><span id="scaleText">1 km</span></div>
     <div class="busy" id="busy"><div class="spin" role="status" aria-label="Drawing the preview"></div></div>
@@ -291,7 +332,8 @@ const TREE_MIX = {
 
 const S = { preset: 'chernarus', clim: ['temperate'], size: 5120, style: 'coastal', coast: 'normal', beaches: 'normal', fine: false,
   mountains: 'rolling', land: 60, height: 380, rugged: 5, rocksAmt: 1.0, river: true, streams: 3, lakes: 2,
-  ground: 'chernarus', forest: 45, trees: true, rocks: true, mods: false, layer: 'terrain', seed: 1 + Math.floor(Math.random() * 99998), name: 'New Map' };
+  ground: 'chernarus', forest: 45, trees: true, rocks: true, mods: false, layer: 'terrain', view: 'map',
+  spotsOn: false, spotCount: 10, spotSize: 'medium', spotRoads: false, removed: [], added: [], sculpt: [], brush: 'raise', bSize: 150, bStr: 5, seed: 1 + Math.floor(Math.random() * 99998), name: 'New Map' };
 let STATUS = null, LAST = null, BUILT = null;
 
 function seg(el, opts, key, onPick) {
@@ -325,6 +367,7 @@ function buildSliders() {
   SL.push(slider($('waterSliders'), 'streams', 'Streams', 0, 12, 1, (v) => String(v)));
   SL.push(slider($('waterSliders'), 'lakes', 'Lakes in the hills', 0, 12, 1, (v) => String(v)));
   SL.push(slider($('forestSliders'), 'forest', 'Forest cover', 0, 90, 1, (v) => v + '%'));
+  SL.push(slider($('spotSliders'), 'spotCount', 'How many', 0, 40, 1, (v) => String(v)));
 }
 
 function render() {
@@ -352,7 +395,15 @@ function render() {
   seg($('layer'), [['terrain', 'Terrain'], ['height', 'Height']], 'layer', () => draw());
   $('fine').disabled = S.size > 10240; if (S.size > 10240) S.fine = false;
   sw('fine', 'fine'); sw('river', 'river'); sw('trees', 'trees'); sw('rocks', 'rocks'); sw('mods', 'mods');
-  $('modsPanel').hidden = !S.mods; $('assetPill').textContent = S.mods ? 'Vanilla + mod assets' : 'Vanilla assets only';
+  $('modsPanel').hidden = !S.mods;
+  sw('spotsOn', 'spotsOn'); sw('spotRoads', 'spotRoads'); $('spotsPanel').hidden = !S.spotsOn;
+  seg($('spotSize'), [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']], 'spotSize');
+  seg($('brush'), [['raise', 'Raise'], ['lower', 'Lower'], ['flatten', 'Flatten'], ['smooth', 'Smooth']], 'brush', () => {});
+  $('tabMap').setAttribute('aria-selected', String(S.view === 'map')); $('tabEdit').setAttribute('aria-selected', String(S.view === 'edit'));
+  $('layer').style.display = S.view === 'map' ? '' : 'none'; $('editTools').hidden = S.view !== 'edit';
+  $('bSize').value = S.bSize; $('bSizeV').textContent = S.bSize + ' m'; $('bStr').value = S.bStr; $('bStrV').textContent = S.bStr;
+  const groups = new Set(S.sculpt.map((d) => d[5])).size;
+  $('strokeCount').textContent = groups ? `${groups} stroke${groups > 1 ? 's' : ''}` : 'Drag on the land to shape it'; $('assetPill').textContent = S.mods ? 'Vanilla + mod assets' : 'Vanilla assets only';
   const main = S.clim[Math.floor((S.clim.length - 1) / 2)];
   const gr = S.ground === 'chernarus' ? 'temperate' : S.ground === 'tropical' ? 'tropical' : main;
   $('groundChips').innerHTML = GROUND_SWATCH[gr].map(([n, c]) => `<span><i style="background:${c}"></i>${n}</span>`).join('');
@@ -381,8 +432,10 @@ function spec() {
   if (S.clim.length > 1) t.biomes = S.clim.slice();
   if (S.ground !== 'auto') t.ground = S.ground;
   const leave = ['rail', 'lights', 'power']; if (!S.trees) leave.push('trees'); if (!S.rocks) leave.push('rocks');
-  return { name: S.name || 'New Map', size_m: S.size, seed: S.seed, fine_land: S.fine, terrain: t, land_only: true, no_roads: true,
-    locations: [], builds: [], rock_scale: S.rocks ? S.rocksAmt : 0, leave_out: leave, water: { lakes: S.lakes, streams: S.streams } };
+  return { name: S.name || 'New Map', size_m: S.size, seed: S.seed, fine_land: S.fine, terrain: t, land_only: true, no_roads: !(S.spotsOn && S.spotRoads),
+    locations: [], builds: [], rock_scale: S.rocks ? S.rocksAmt : 0, leave_out: leave, water: { lakes: S.lakes, streams: S.streams },
+    spots: S.spotsOn ? { count: S.spotCount, size: S.spotSize, roads: S.spotRoads, removed: S.removed, added: S.added } : { count: 0 },
+    sculpt: S.sculpt.map((d) => d.slice(0, 5)) };
 }
 
 let timer = null, seq = 0;
@@ -395,34 +448,60 @@ async function preview() {
     const r = await api('/api/option', { spec: sp, seed: S.seed, px: 900 });
     if (my !== seq) return;
     if (r.error) { toast(r.error); return; }
-    LAST = r; draw();
+    LAST = r; $('brushCanvas').getContext('2d').clearRect(0, 0, 768, 768); draw();
     const landKm2 = (S.size / 1000) ** 2 * r.land / 100;
     $('stLand').textContent = `${landKm2 < 10 ? landKm2.toFixed(1) : Math.round(landKm2)} km²`;
     $('stHigh').textContent = `${r.highest} m`;
   } catch (e) { if (my === seq) toast('The preview could not be made: ' + e.message); }
   finally { if (my === seq) $('busy').classList.remove('on'); }
 }
-function draw() {
-  if (!LAST) return;
-  const img = $('mapImg'), cv = $('mapCanvas');
-  if (S.layer === 'terrain' || !LAST.heights) { img.src = LAST.image; img.hidden = false; cv.hidden = true; return; }
+function heightCanvas() {
+  if (!LAST || !LAST.heights) return null;
+  if (LAST._hc) return LAST._hc;
   const g = LAST.heights, n = LAST.heights_n, top = Math.max(1, LAST.highest);
   const small = document.createElement('canvas'); small.width = small.height = n;
   const cx = small.getContext('2d'), im = cx.createImageData(n, n);
+  const stops = [[0, [196, 186, 140]], [0.08, [104, 138, 78]], [0.35, [74, 110, 58]], [0.6, [132, 118, 92]], [0.85, [176, 170, 160]], [1, [240, 240, 236]]];
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const h = g[j][i], k = (j * n + i) * 4;
-    let c;
+    const h = g[j][i], k = (j * n + i) * 4; let c;
     if (h <= 0) { const d = Math.min(1, -h / 40); c = [24 - 8 * d, 52 - 22 * d, 66 - 20 * d]; }
-    else { const t = Math.min(1, h / top); const stops = [[0, [196, 186, 140]], [0.08, [104, 138, 78]], [0.35, [74, 110, 58]], [0.6, [132, 118, 92]], [0.85, [176, 170, 160]], [1, [240, 240, 236]]];
-      let a = stops[0], b = stops[stops.length - 1]; for (let q = 0; q < stops.length - 1; q++) if (t >= stops[q][0] && t <= stops[q + 1][0]) { a = stops[q]; b = stops[q + 1]; break; }
+    else { const t = Math.min(1, h / top); let a = stops[0], b = stops[stops.length - 1];
+      for (let q = 0; q < stops.length - 1; q++) if (t >= stops[q][0] && t <= stops[q + 1][0]) { a = stops[q]; b = stops[q + 1]; break; }
       const u = (t - a[0]) / Math.max(1e-6, b[0] - a[0]); c = a[1].map((v, z) => v + (b[1][z] - v) * u);
       const e = j > 0 && i > 0 ? (g[j][i] - g[j - 1][i - 1]) : 0; const sh = Math.max(0.6, Math.min(1.35, 1 + e / 25)); c = c.map((v) => v * sh); }
     im.data[k] = c[0]; im.data[k + 1] = c[1]; im.data[k + 2] = c[2]; im.data[k + 3] = 255;
   }
-  cx.putImageData(im, 0, 0);
-  const ctx = cv.getContext('2d'); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-  ctx.clearRect(0, 0, cv.width, cv.height); ctx.drawImage(small, 0, 0, cv.width, cv.height);
-  img.hidden = true; cv.hidden = false;
+  cx.putImageData(im, 0, 0); LAST._hc = small; return small;
+}
+function paintInto(cv, src) { const ctx = cv.getContext('2d'); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.clearRect(0, 0, cv.width, cv.height); if (src) ctx.drawImage(src, 0, 0, cv.width, cv.height); }
+function marks() {
+  const host = $('marks'); host.innerHTML = '';
+  const el = S.view === 'edit' ? $('editCanvas') : (S.layer === 'terrain' ? $('mapImg') : $('mapCanvas'));
+  if (!LAST || !LAST.lots || !LAST.lots.length || !S.spotsOn || el.hidden) return;
+  const r = el.getBoundingClientRect(), w = $('mapwrap').getBoundingClientRect();
+  Object.assign(host.style, { left: (r.left - w.left) + 'px', top: (r.top - w.top) + 'px', width: r.width + 'px', height: r.height + 'px' });
+  for (const l of LAST.lots) {
+    const b = document.createElement('button'); b.className = 'xmark'; b.type = 'button';
+    b.style.left = (l.x / S.size * r.width) + 'px'; b.style.top = ((1 - l.z / S.size) * r.height) + 'px';
+    b.setAttribute('aria-label', `Building spot ${l.id.slice(1)}: click to remove`); b.title = `Spot ${l.id.slice(1)} · click to remove`;
+    b.innerHTML = '<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><path d="M6 6L20 20M20 6L6 20" stroke="#2A1A00" stroke-width="6" stroke-linecap="round"/><path d="M6 6L20 20M20 6L6 20" stroke="#FFD43B" stroke-width="3.2" stroke-linecap="round"/></svg><span>' + l.id.slice(1) + '</span>';
+    b.onclick = (ev) => { ev.stopPropagation(); removeSpot(l); };
+    host.appendChild(b);
+  }
+}
+function removeSpot(l) {
+  const i = S.added.findIndex(([x, z]) => Math.hypot(x - l.x, z - l.z) < 2);
+  if (i >= 0) S.added.splice(i, 1); else { S.removed.push([l.x, l.z]); S.spotCount = Math.max(0, S.spotCount - 1); SL.forEach((s) => s.sync()); }
+  LAST.lots = LAST.lots.filter((q) => q !== l); marks(); changed();
+}
+function draw() {
+  if (!LAST) return;
+  if (S.view === 'edit') { $('mapImg').hidden = true; $('mapCanvas').hidden = true; $('editWrap').hidden = false; paintInto($('editCanvas'), heightCanvas()); requestAnimationFrame(marks); return; }
+  $('editWrap').hidden = true;
+  const img = $('mapImg'), cv = $('mapCanvas');
+  if (S.layer === 'terrain' || !LAST.heights) { img.src = LAST.image; img.hidden = false; cv.hidden = true; img.onload = () => marks(); requestAnimationFrame(marks); return; }
+  paintInto(cv, heightCanvas());
+  img.hidden = true; cv.hidden = false; requestAnimationFrame(marks);
 }
 
 async function api(path, body) {
@@ -432,6 +511,41 @@ async function api(path, body) {
   return j;
 }
 function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 5000); }
+
+// ---- tabs, building spots, terrain editor
+$('tabMap').onclick = () => { S.view = 'map'; render(); draw(); };
+$('tabEdit').onclick = () => { S.view = 'edit'; render(); draw(); };
+$('spotsReset').onclick = () => { S.removed = []; S.added = []; changed(); };
+function worldAt(el, ev) { const r = el.getBoundingClientRect(); const u = (ev.clientX - r.left) / r.width, v = (ev.clientY - r.top) / r.height; if (u < 0 || u > 1 || v < 0 || v > 1) return null; return [u * S.size, (1 - v) * S.size]; }
+function heightAt(x, z) { if (!LAST || !LAST.heights) return 1; const n = LAST.heights_n; const i = Math.min(n - 1, Math.max(0, Math.floor(x / S.size * n))), j = Math.min(n - 1, Math.max(0, Math.floor((1 - z / S.size) * n))); return LAST.heights[j][i]; }
+$('mapwrap').addEventListener('click', (ev) => {
+  if (S.view !== 'map' || !S.spotsOn) return;
+  const el = S.layer === 'terrain' ? $('mapImg') : $('mapCanvas'); const p = worldAt(el, ev); if (!p) return;
+  if (heightAt(p[0], p[1]) < 3) { toast('Building spots go on land, not in the water.'); return; }
+  S.added.push([Math.round(p[0]), Math.round(p[1])]); changed();
+});
+let drag = null, groupNo = 0;
+function brushDot(x, z) {
+  const cv = $('brushCanvas'), ctx = cv.getContext('2d'); const px = cv.width / S.size;
+  ctx.fillStyle = { raise: 'rgba(240,122,42,.18)', lower: 'rgba(90,150,240,.18)', flatten: 'rgba(255,255,255,.16)', smooth: 'rgba(160,220,160,.16)' }[S.brush];
+  ctx.beginPath(); ctx.arc(x * px, (S.size - z) * px, S.bSize * px, 0, Math.PI * 2); ctx.fill();
+}
+$('editCanvas').addEventListener('pointerdown', (ev) => {
+  const p = worldAt($('editCanvas'), ev); if (!p) return;
+  $('editCanvas').setPointerCapture(ev.pointerId); groupNo = (S.sculpt.length ? Math.max(...S.sculpt.map((d) => d[5] || 0)) : 0) + 1;
+  drag = { last: p, dabs: [[S.brush, Math.round(p[0]), Math.round(p[1]), S.bSize, S.bStr, groupNo]] }; brushDot(p[0], p[1]);
+});
+$('editCanvas').addEventListener('pointermove', (ev) => {
+  if (!drag) return; const p = worldAt($('editCanvas'), ev); if (!p) return;
+  if (Math.hypot(p[0] - drag.last[0], p[1] - drag.last[1]) < S.bSize * 0.35) return;
+  drag.last = p; drag.dabs.push([S.brush, Math.round(p[0]), Math.round(p[1]), S.bSize, S.bStr, groupNo]); brushDot(p[0], p[1]);
+});
+function endStroke() { if (!drag) return; S.sculpt = S.sculpt.concat(drag.dabs).slice(-4000); drag = null; changed(); }
+$('editCanvas').addEventListener('pointerup', endStroke); $('editCanvas').addEventListener('pointercancel', endStroke);
+$('bSize').oninput = () => { S.bSize = Number($('bSize').value); render(); };
+$('bStr').oninput = () => { S.bStr = Number($('bStr').value); render(); };
+$('undoStroke').onclick = () => { if (!S.sculpt.length) return; const last = S.sculpt[S.sculpt.length - 1][5]; S.sculpt = S.sculpt.filter((d) => d[5] !== last); changed(); };
+$('clearStrokes').onclick = () => { if (S.sculpt.length && confirm('Clear every brush stroke?')) { S.sculpt = []; changed(); } };
 
 // ---- setup
 async function status() {
@@ -522,7 +636,7 @@ $('quitBtn').onclick = async () => { const r = await api('/api/quit', {}); if (r
 $('dice').onclick = () => { S.seed = 1 + Math.floor(Math.random() * 99998); changed(); };
 $('seed').onchange = () => { const v = parseInt($('seed').value, 10); if (v > 0) { S.seed = v; changed(); } else render(); };
 $('name').onchange = () => { S.name = ($('name').value || 'New Map').replace(/[^\w \-]/g, '').slice(0, 40) || 'New Map'; render(); };
-const CODE_KEYS = ['clim', 'size', 'style', 'coast', 'beaches', 'fine', 'mountains', 'land', 'height', 'rugged', 'rocksAmt', 'river', 'streams', 'lakes', 'ground', 'forest', 'trees', 'rocks', 'seed'];
+const CODE_KEYS = ['clim', 'size', 'style', 'coast', 'beaches', 'fine', 'mountains', 'land', 'height', 'rugged', 'rocksAmt', 'river', 'streams', 'lakes', 'ground', 'forest', 'trees', 'rocks', 'seed', 'spotsOn', 'spotCount', 'spotSize', 'spotRoads', 'removed', 'added', 'sculpt'];
 $('copyCode').onclick = async () => {
   const code = 'ATLAS1-' + btoa(JSON.stringify(CODE_KEYS.map((k) => S[k]))).replace(/=+$/, '');
   try { await navigator.clipboard.writeText(code); toast('Map code copied. Anyone with Atlas can paste it to get this exact map.'); } catch { prompt('Copy this map code:', code); }
@@ -532,7 +646,7 @@ $('pasteCode').onclick = () => {
   try { const v = JSON.parse(atob(c.replace(/^ATLAS1-/, ''))); CODE_KEYS.forEach((k, i) => { if (v[i] !== undefined) S[k] = v[i]; }); S.preset = ''; SL.forEach((s) => s.sync()); changed(); toast('Settings loaded from the code.'); }
   catch { toast('That code is not a valid map code.'); }
 };
-window.addEventListener('resize', () => render());
+window.addEventListener('resize', () => { render(); marks(); });
 
 buildSliders(); render(); preview();
 status().then((ok) => { if (!ok) $('setupDlg').classList.add('on'); }).catch(() => toast('Atlas is not answering. Start it again.'));
