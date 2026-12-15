@@ -741,9 +741,10 @@ def grade_highways(h, size_m, lines, log=lambda s: None, half_w=None, skirt=26.0
         Y0, Y1 = max(0, int(gy.min()) - mg), min(n, int(gy.max()) + mg + 1)
         W = np.zeros((Y1 - Y0, X1 - X0), np.float32)
         C = np.zeros(W.shape, bool)              # the bed itself, as opposed to its sloping sides
+        X = np.zeros(W.shape, bool)              # ground beside a stretch where the road crosses water (a causeway)
         A = np.zeros(W.shape, np.float64)
         K = np.zeros(W.shape, np.float64)
-        for a, b, t, sk in zip(gx, gy, prof, sk_all):
+        for a, b, t, sk, r0_ in zip(gx, gy, prof, sk_all, raw):
             k0 = int(np.ceil((half_w + sk) / cell)) + 1
             x0, x1 = max(X0, int(a) - k0), min(X1, int(a) + k0 + 1)
             y0, y1 = max(Y0, int(b) - k0), min(Y1, int(b) + k0 + 1)
@@ -761,11 +762,14 @@ def grade_highways(h, size_m, lines, log=lambda s: None, half_w=None, skirt=26.0
             K[sl_] += kk
             np.maximum(W[sl_], w, out=W[sl_])
             C[sl_] |= d <= half_w + 0.5 * cell
+            if r0_ < 0.5:      # the road itself is crossing water here: its banked sides slope down into it
+                X[sl_] |= w > 0
         sub = h[Y0:Y1, X0:X1]
         T = np.where(K > 0, A / np.maximum(K, 1e-30), sub)
         new = sub * (1 - W) + T * W
         # the sloping sides never fill in water beside the road (a river, the sea): only the bed itself may cross it
-        new = np.where((sub < 0.5) & ~C & (new > sub), sub, new)
+        # (but a causeway, where the road itself crosses the water, gets proper sloping sides, not sheer walls)
+        new = np.where((sub < 0.5) & ~C & ~X & (new > sub), sub, new)
         sub[...] = new
         np.maximum(done[Y0:Y1, X0:X1], W, out=done[Y0:Y1, X0:X1])
     log(f"Graded {len(lines)} hand-drawn highway{'s' if len(lines) != 1 else ''} ({total / 1000:.1f} km).")

@@ -224,7 +224,7 @@ def _water(h, cell, seed, log, meander=False):
     if len(line) >= 6:
         line = _smooth(_smooth(line))
         if meander:
-            line = _meander(line, seed, n * cell)
+            line = _meander(line, seed, n * cell, h, cell)
         im = Image.new("L", (n, n), 0)
         ImageDraw.Draw(im).line([(x / cell, (n - 1) - z / cell) for x, z in line], fill=255, width=1)
         reach = int(300.0 / cell)
@@ -251,7 +251,7 @@ def _water(h, cell, seed, log, meander=False):
     log(f"Water: {len(lakes)} lakes" + (" and a river running the whole length of the island through them." if made else "."))
 
 
-def _meander(line, seed, size_m):
+def _meander(line, seed, size_m, h=None, cell=None):
     """A river found on a coarse grid runs in straight reaches with sharp turns. Real rivers swing from side to
     side: the line is redrawn evenly, pushed out to alternate sides in loops of uneven length (never at its two
     ends, which stay where they meet the sea or the map's edge), then rounded."""
@@ -278,6 +278,21 @@ def _meander(line, seed, size_m):
     amp = float(np.clip(size_m / 100.0, 40.0, 110.0)) * (0.6 + 0.4 * np.abs(np.sin(u / 1700.0 + rng.uniform(0, 6.3))))
     taper = np.clip(np.minimum(u, L - u) / 300.0, 0, 1)
     off = amp * taper * np.sin(phase)
+    if h is not None:
+        # a bend only swings out as far as the land stays near the river's own level: never up into a hillside,
+        # where it would cut a gorge
+        n_ = h.shape[0]
+        def at(px_, pz_):
+            i_ = np.clip((px_ / cell).astype(int), 0, n_ - 1); j_ = np.clip(((size_m - pz_) / cell).astype(int), 0, n_ - 1)
+            return h[j_, i_]
+        base = at(x, z)
+        best = np.zeros_like(off)
+        for f in (1.0, 0.75, 0.5, 0.25):
+            ok_ = (at(x + nx * off * f, z + nz * off * f) - base < 3.0) & (best == 0)
+            best = np.where(ok_, f, best)
+        off = off * best
+        for _ in range(8):    # and the swing changes gently along the river, never in a jerk
+            off[1:-1] = (off[:-2] + 2 * off[1:-1] + off[2:]) / 4
     x, z = x + nx * off, z + nz * off
     for _ in range(3):
         x[1:-1] = (x[:-2] + 2 * x[1:-1] + x[2:]) / 4

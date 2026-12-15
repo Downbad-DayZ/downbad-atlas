@@ -8,7 +8,57 @@ import math
 import numpy as np
 
 MODES = ("raise", "lower", "flatten", "smooth")
-SPOT_SIZES = {"small": 22.0, "medium": 40.0, "large": 65.0}
+SPOT_SIZES = {"small": 40.0, "medium": 75.0, "large": 125.0}     # half the width across: 80, 150 and 250 m
+
+
+def make_shape(rng):
+    """A natural outline for one building spot: stretched one way by a random amount, with a few gentle bulges
+    and dents round its edge. Every spot gets its own."""
+    return dict(stretch=float(rng.uniform(1.0, 1.7)), angle=float(rng.uniform(0, math.pi)),
+                amp=[float(rng.uniform(0.04, 0.16)) / k ** 0.5 for k in (2, 3, 4, 5)],
+                phase=[float(rng.uniform(0, 2 * math.pi)) for _ in range(4)])
+
+
+def spot_t(s, X, Z):
+    """How far (X, Z) is from a spot's middle, as a share of the way to its edge in that direction: under 1
+    inside the spot, 1 on its edge."""
+    r = float(s["r"])
+    sh = s.get("shape")
+    dx, dz = np.asarray(X, np.float64) - s["x"], np.asarray(Z, np.float64) - s["z"]
+    if not sh:
+        return np.hypot(dx, dz) / r
+    ca, sa = math.cos(sh["angle"]), math.sin(sh["angle"])
+    u, v = dx * ca + dz * sa, -dx * sa + dz * ca
+    k = sh["stretch"] ** 0.5
+    d = np.hypot(u / k, v * k)
+    ang = np.arctan2(v, u)
+    wob = 1.0 + sum(a * np.sin((i + 2) * ang + p) for i, (a, p) in enumerate(zip(sh["amp"], sh["phase"])))
+    return d / (r * np.maximum(wob, 0.6))
+
+
+def spot_reach(s):
+    """The furthest a spot's edge gets from its middle, in metres."""
+    sh = s.get("shape")
+    if not sh:
+        return float(s["r"])
+    return float(s["r"]) * sh["stretch"] ** 0.5 * (1.0 + sum(sh["amp"]))
+
+
+def spot_extent(s):
+    """Rough length x width of a spot, in metres."""
+    sh = s.get("shape") or dict(stretch=1.0)
+    k = sh["stretch"] ** 0.5
+    return 2 * float(s["r"]) * k, 2 * float(s["r"]) / k
+
+
+def mark_spot(occ, s, grow=1.08):
+    """Keeps trees, rocks and bushes off the whole of a spot's natural outline (not just a circle round it)."""
+    R = spot_reach(s) * grow + 6.0
+    g = np.arange(-R, R + 0.1, 10.0)
+    X, Z = np.meshgrid(s["x"] + g, s["z"] + g)
+    inside = spot_t(s, X, Z) < grow
+    for x, z in zip(X[inside], Z[inside]):
+        occ.mark_disc(float(x), float(z), 8.0)
 
 
 def _window(h, cell, x, z, r):
@@ -102,7 +152,11 @@ def find_spots(h, spec, log=lambda s: None):
         sea_d[new] = k * cc
         grown = nb
     rng = np.random.default_rng(int(spec.get("seed", 1)) + 6151)
-    ok = land & (sea_d > r + 40) & (sl < 14.0)
+    # how steep the ground is over a whole spot's width, not just at its middle (a 250 m spot needs a wide
+    # gentle area, or levelling it would cut deep into the hill)
+    from .noise import box_blur
+    sl_area = np.maximum(sl, box_blur(sl, max(1, int(r * 0.8 / cc))))
+    ok = land & (sea_d > r * 1.4 + 40) & (sl_area < 11.0)
     # never in or beside a lake or stream (a lake bed is flat, so it would otherwise be a favourite)
     wet = spec.get("_wetmask")
     if wet is not None and wet.shape == h.shape and wet.any():
@@ -114,10 +168,10 @@ def find_spots(h, spec, log=lambda s: None):
     edge = int(max(r + 30.0, 250.0) / cc) + 1            # never right at the edge of the map
     ok[:edge] = ok[-edge:] = False
     ok[:, :edge] = ok[:, -edge:] = False
-    score = -sl + rng.random(sl.shape) * 4.0
+    score = -sl_area + rng.random(sl.shape) * 4.0
     score[~ok] = -1e9
     order = np.argsort(score, axis=None)[::-1]
-    gap = max(3.0 * r, size_m / max(4.0, math.sqrt(max(want, 1)) * 2.2))
+    gap = max(3.4 * r, size_m / max(4.0, math.sqrt(max(want, 1)) * 2.2))
     spots = []
 
     def near(x, z, pts, d):
@@ -134,7 +188,7 @@ def find_spots(h, spec, log=lambda s: None):
         if near(x, z, taken, gap) or near(x, z, removed, r + 30.0):
             continue
         taken.append((x, z))
-        spots.append(dict(x=round(x, 1), z=round(z, 1), r=r, hand=False))
+        spots.append(dict(x=round(x, 1), z=round(z, 1), r=r, hand=False, shape=make_shape(rng)))
     def dry(x, z):
         if wet is None or wet.shape != h.shape:
             return True
@@ -143,13 +197,13 @@ def find_spots(h, spec, log=lambda s: None):
 
     for x, z in added:
         if 0 < x < size_m and 0 < z < size_m and dry(x, z):
-            spots.append(dict(x=round(x, 1), z=round(z, 1), r=r, hand=True))
+            spots.append(dict(x=round(x, 1), z=round(z, 1), r=r, hand=True, shape=make_shape(rng)))
     spots.sort(key=lambda s: (-s["z"], s["x"]))      # numbered north to south, west to east
     for k, s in enumerate(spots):
         s["id"] = f"Y{k + 1:02d}"
     if want or added:
         log(f"Building spots: {len(spots)} flat spots ({len(added)} added by hand, {len(removed)} removed), "
-            f"each about {2 * r:.0f} m across.")
+            f"each about {2 * r:.0f} m across, every one its own natural shape.")
     return spots
 
 
@@ -161,15 +215,16 @@ def level_spots(h, spec, spots, log=lambda s: None):
     cell = float(spec["size_m"]) / n
     for s in spots:
         r = s["r"]
-        skirt = max(30.0, r * 0.9)
-        w = _window(h, cell, s["x"], s["z"], r + skirt)
+        skirt = max(30.0, r * 0.6)
+        w = _window(h, cell, s["x"], s["z"], spot_reach(s) + skirt)
         if w is None:
             continue
         (y0, y1, x0, x1), _ = w
         size_m = float(spec["size_m"])
         gx, gy = s["x"] / cell, (size_m - s["z"]) / cell
         yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
-        d = np.hypot(xx - gx, yy - gy) * cell
+        tt = spot_t(s, (xx + 0.5) * cell, size_m - (yy + 0.5) * cell)
+        d = tt * r                                          # metres from the middle, along the spot's own shape
         sub = h[y0:y1, x0:x1]
         inner = d <= r
         if not inner.any():
@@ -186,7 +241,8 @@ def as_sites(spots, size_m, n):
     """Spots as sites the road network, the ground painter and the planting understand."""
     cell = float(size_m) / n
     return [dict(id=s["id"], type="poi", size="S", name=f"Building spot {s['id'][1:]}", hint="", notes="",
-                 x=s["x"], z=s["z"], radius=float(s["r"]), height=float(s.get("height", 0.0)), own=True, exits=[],
+                 x=s["x"], z=s["z"], radius=float(spot_reach(s)), height=float(s.get("height", 0.0)), own=True, exits=[],
+                 shape=s.get("shape"), r=float(s["r"]),
                  _gx=int(min(max(round(s["x"] / cell), 0), n - 1)), _gy=int(min(max(round(n - 1 - s["z"] / cell), 0), n - 1)))
             for s in spots]
 
@@ -194,4 +250,5 @@ def as_sites(spots, size_m, n):
 def as_lots(spots):
     """Spots in the form the map export marks with an X (yellow) and lists in the building-lots file."""
     return [dict(id=s["id"], label="Building spot" + (" (added by hand)" if s.get("hand") else ""), x=s["x"], z=s["z"],
-                 a=s["r"], b=s["r"], r=s["r"], big=True, height=s.get("height", 0.0)) for s in spots]
+                 a=round(spot_extent(s)[0] / 2, 1), b=round(spot_extent(s)[1] / 2, 1), r=s["r"], big=True,
+                 height=s.get("height", 0.0), shape=s.get("shape"), reach=round(spot_reach(s), 1)) for s in spots]

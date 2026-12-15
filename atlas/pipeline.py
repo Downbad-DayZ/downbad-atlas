@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.19.9"
+VERSION = "1.20.0"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "snow", "mods")
@@ -236,6 +236,26 @@ def assign_places(spec):
         l["radius_m"] = places[i]["radius"]
 
 
+def _fill_pockets(h, log=print, low=0.6, to=1.6):
+    """Ground at sea level the sea cannot reach (a hollow in the middle of the land) shows the sea's water in the
+    game as a stray puddle. Every such hollow is filled up to just above the sea; the sea, the river and its lakes,
+    all joined to the sea, stay as they are."""
+    from PIL import Image as _Im, ImageDraw as _ID
+    n = h.shape[0]
+    wetm = (h < low)
+    if not wetm.any():
+        return
+    pad = np.ones((n + 2, n + 2), np.uint8) * 255     # a ring of sea round the map joins everything that reaches an edge
+    pad[1:-1, 1:-1] = np.where(wetm, 255, 0)
+    im = _Im.fromarray(pad, "L")
+    _ID.floodfill(im, (0, 0), 128)
+    sea = np.asarray(im)[1:-1, 1:-1] == 128
+    pockets = wetm & ~sea
+    if pockets.any():
+        h[pockets] = np.maximum(h[pockets], to)
+        log(f"Terrain: {int(pockets.sum()):,} squares of hollow ground at sea level filled (no inland sea puddles).")
+
+
 def _smooth_land(h, spec, log=print):
     """The map generator's Smoothing setting (0 to 10): rounds off the small bumps and lumps of the land the way
     weather wears real hills down, keeping the big shapes, the coastline and the highest peak as they were."""
@@ -406,12 +426,14 @@ def _make_world(spec, log=print):
         log(f"Fine land: one height every {spec['size_m'] / spec['grid']:.1f} m.")
     else:
         h = terrain.generate_heights(spec, log)
-        if spec.get("land_only"):
-            _smooth_land(h, spec, log)
+    if spec.get("land_only"):
+        _smooth_land(h, spec, log)        # (with fine land too: it was skipped there)
     if (spec.get("terrain") or {}).get("river") and not spec.get("wild"):
         from . import layout as _lay
         _lay._water(h, spec["size_m"] / h.shape[0], int(spec.get("seed", 1)), log,
                     meander=bool(spec.get("land_only")))    # lakes and a river, before places are set out
+    if spec.get("land_only"):
+        _fill_pockets(h, log)       # no puddles of sea water in hollows in the middle of the land
     if _region.active(spec):
         # the region plan: what each part of the land is for, a job for every place and the infrastructure a
         # working region needs; then mountain lakes and streams are cut before places are set out around them
@@ -511,6 +533,22 @@ def _make_world(spec, log=print):
     return h, locs, rds
 
 
+def _spot_outline(l_, k=40):
+    """A building spot's natural outline as k points (x, z), for the app to draw."""
+    from .shaping import spot_t
+    out = []
+    for a in np.linspace(0, 2 * np.pi, k, endpoint=False):
+        lo, hi = 0.0, float(l_.get("reach") or l_["r"]) * 1.6 + 5.0
+        for _ in range(18):          # walk out along the direction until the edge
+            mid = (lo + hi) / 2
+            if float(spot_t(l_, l_["x"] + np.cos(a) * mid, l_["z"] + np.sin(a) * mid)) < 1.0:
+                lo = mid
+            else:
+                hi = mid
+        out.append([round(float(l_["x"] + np.cos(a) * lo), 1), round(float(l_["z"] + np.sin(a) * lo), 1)])
+    return out
+
+
 def _water_masks(h, spec):
     """Where the lakes in the hills lie (with a margin for the road's own width) and where streams run, on the
     height grid; (None, None) when the map has neither."""
@@ -552,9 +590,15 @@ def grade_roads(h, spec, locs, rds, log=print):
         # and climbs or falls away at road grade. The pad itself is put back exactly as levelled afterwards.
         yy_, xx_ = np.mgrid[0:n, 0:n]
         pad_d = np.full(h.shape, 1e9, np.float32)      # metres outside the nearest pad's edge (negative inside)
-        for l_ in lots:
-            dd = np.hypot((xx_ + 0.5) * cell - l_["x"], spec["size_m"] - (yy_ + 0.5) * cell - l_["z"]) - float(l_["r"])
-            np.minimum(pad_d, dd, out=pad_d)
+        from .shaping import spot_t
+        for l_ in lots:        # (along each spot's own outline, in a window round it)
+            R_ = int((float(l_.get("reach") or l_["r"]) + 40.0) / cell) + 2
+            gi_, gj_ = int(l_["x"] / cell), int((spec["size_m"] - l_["z"]) / cell)
+            y0_, y1_, x0_, x1_ = max(0, gj_ - R_), min(n, gj_ + R_ + 1), max(0, gi_ - R_), min(n, gi_ + R_ + 1)
+            if y0_ >= y1_ or x0_ >= x1_:
+                continue
+            dd = (spot_t(l_, (xx_[y0_:y1_, x0_:x1_] + 0.5) * cell, spec["size_m"] - (yy_[y0_:y1_, x0_:x1_] + 0.5) * cell) - 1.0) * float(l_["r"])
+            np.minimum(pad_d[y0_:y1_, x0_:x1_], dd.astype(np.float32), out=pad_d[y0_:y1_, x0_:x1_])
         done[pad_d < -2.0] = 1.0
         pad_h = h.copy()
     before = h.copy()
@@ -625,7 +669,7 @@ def option(spec, seed, px=640):
                 locs=[dict(id=l["id"], name=l["name"], type=l["type"], x=round(float(l["x"]), 1), z=round(float(l["z"]), 1),
                            radius=round(float(l.get("radius") or 100)), turn=float((l.get("place") or {}).get("turn") or 0.0),
                            copied=bool(l.get("place"))) for l in locs],
-                lots=[dict(id=l_["id"], x=l_["x"], z=l_["z"], r=l_["r"]) for l_ in (s.get("_lots") or [])],
+                lots=[dict(id=l_["id"], x=l_["x"], z=l_["z"], r=l_["r"], outline=_spot_outline(l_)) for l_ in (s.get("_lots") or [])],
                 water=dict(lakes=len(s.get("_lakes_hi") or []), streams=len(s.get("_streams") or [])),
                 hill_lakes=[[l_["x"], l_["z"], l_["r"], l_["level"]] for l_ in (s.get("_lakes_hi") or [])],
                 notes=[t for t in lines if t.startswith("Places:")] + _crowding(locs, s.get("_builds") or []), lakes=[[round(v, 1) for v in l] for l in (s.get("_lakes") or [])],

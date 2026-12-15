@@ -325,7 +325,7 @@ const HINTS = {
   beaches: { narrow: 'A thin strip of sand, land rises quickly.', normal: 'Beaches like Chernarus.', wide: 'Broad, flat beaches and dunes.' },
   mountains: { rolling: 'Hills all over, nothing too steep.', spine: 'One long mountain ridge down the middle.', edge: 'Mountains along the edge of the map, lower land toward the coast.', massif: 'One big mountain block with valleys around it.', scattered: 'Separate hills and peaks dotted around.', plateau: 'High, flat tableland with steep sides.', lowland: 'Mostly flat, low land with gentle rises.' },
   ground: { auto: 'Ground textures follow the climate you picked.', chernarus: 'Chernarus grass, forest floor, rock and beach everywhere.', tropical: 'Jungle floor, bright grass and pale sand.' },
-  spotSize: { small: 'About 45 m across: a cabin or small camp.', medium: 'About 80 m across: a few buildings or a compound.', large: 'About 130 m across: a base, an airstrip end or a small town.' },
+  spotSize: { small: 'About 80 m across: a cabin, a camp or a few small buildings.', medium: 'About 150 m across: a farm, a compound or a small group of buildings.', large: 'About 250 m across: a base, a village or a big build.' },
   brush: { raise: 'Push the ground up into hills and ridges.', lower: 'Dig the ground down: valleys, bowls, channels.', flatten: 'Level the ground to the height where you start dragging.', smooth: 'Soften bumps and sharp edges.' },
   layer: { terrain: 'How the map will look from above.', height: 'Heights only: low ground green, high ground grey and white.' },
   lakeSize: { small: 'Ponds and small mountain lakes.', medium: 'Lakes a few hundred metres long.', large: 'Big lakes, up to about a kilometre.' },
@@ -524,6 +524,18 @@ function marks() {
   if (!LAST || !LAST.lots || !LAST.lots.length || !S.spotsOn || el.hidden) return;
   const r = el.getBoundingClientRect(), w = $('mapwrap').getBoundingClientRect();
   Object.assign(host.style, { left: (r.left - w.left) + 'px', top: (r.top - w.top) + 'px', width: r.width + 'px', height: r.height + 'px' });
+  // each spot's own natural outline, faint, under its X
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('width', r.width); svg.setAttribute('height', r.height);
+  Object.assign(svg.style, { position: 'absolute', left: 0, top: 0, pointerEvents: 'none' });
+  for (const l of LAST.lots) {
+    if (!l.outline) continue;
+    const pg = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+    pg.setAttribute('points', l.outline.map(([x, z]) => `${(x / S.size * r.width).toFixed(1)},${((1 - z / S.size) * r.height).toFixed(1)}`).join(' '));
+    pg.setAttribute('fill', 'rgba(255,212,59,0.10)'); pg.setAttribute('stroke', 'rgba(255,212,59,0.85)'); pg.setAttribute('stroke-width', '1.4'); pg.setAttribute('stroke-dasharray', '4 3');
+    svg.appendChild(pg);
+  }
+  host.appendChild(svg);
   for (const l of LAST.lots) {
     const b = document.createElement('button'); b.className = 'xmark'; b.type = 'button';
     b.style.left = (l.x / S.size * r.width) + 'px'; b.style.top = ((1 - l.z / S.size) * r.height) + 'px';

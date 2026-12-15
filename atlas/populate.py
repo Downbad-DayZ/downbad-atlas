@@ -2023,7 +2023,11 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
         all_sites = list(locs) + [dict(x=o["x"], z=o["z"], radius=o["radius"]) for o in (spec.get("_own_sites") or [])]
         for o in spec.get("_own_sites") or []:     # nothing grows or stands on a levelled building spot
             if str(o.get("id", "")).startswith("Y"):
-                occ.mark_disc(float(o["x"]), float(o["z"]), float(o["radius"]) * 1.1)
+                if o.get("shape"):
+                    from .shaping import mark_spot
+                    mark_spot(occ, dict(x=o["x"], z=o["z"], r=o["r"], shape=o["shape"]))
+                else:
+                    occ.mark_disc(float(o["x"]), float(o["z"]), float(o["radius"]) * 1.1)
         if not land_only:   # the map generator is land, water, trees and roads only: no wrecks, no power lines
             _nature.road_wrecks(objs, cat, occ, roads, all_sites, spec, rng, log)
             _nature.power_lines(objs, cat, occ, roads, all_sites, spec, rng, log)
@@ -2078,5 +2082,17 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
                             objs.add_many(mdl, xs[q], zs[q], rng.random(len(q)) * 360.0, 0.85 + 0.25 * rng.random(len(q)), tag="tree")
             log(f"Groves: {objs.count() - before:,} palms and banana plants set out in rows on the farmland.")
     beach_debris(objs, cat, occ, cls, spec, rng, log, locs)
+    if land_only:
+        # no tree or bush on ground the sea's waves wash over (under 1.2 m), where it would stand in water
+        M_ = np.asarray(objs.mats, np.float64)
+        if len(M_):
+            tg_ = np.asarray(objs.tags)
+            low = ((tg_ == "tree") | (tg_ == "bush")) & (objs.ground(M_[:, 9], M_[:, 11]) < 1.2)
+            if low.any():
+                keep_ = np.nonzero(~low)[0]
+                objs.mats = [objs.mats[i] for i in keep_]
+                objs.names = [objs.names[i] for i in keep_]
+                objs.tags = [objs.tags[i] for i in keep_]
+                log(f"Shore: {int(low.sum()):,} trees and bushes taken off ground the waves reach.")
     progress(1.0)
     return objs

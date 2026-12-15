@@ -264,6 +264,14 @@ def _clear_field(n, cell, locs):
             y0, y1, x0, x1, w = l["_foot"]
             c[y0:y1, x0:x1] = np.maximum(c[y0:y1, x0:x1], np.clip(w * 2.0, 0, 1))
             continue
+        if l.get("shape"):      # a building spot: the clearing follows its own natural outline, edge a little ragged
+            from .shaping import spot_t
+            R = int(float(l["radius"]) * 1.25 / cell) + 3
+            x0, x1, y0, y1 = max(0, l["_gx"] - R), min(n, l["_gx"] + R + 1), max(0, l["_gy"] - R), min(n, l["_gy"] + R + 1)
+            size_m = n * cell
+            t = spot_t(dict(x=l["x"], z=l["z"], r=l["r"], shape=l["shape"]), (xx[y0:y1, x0:x1] + 0.5) * cell, size_m - (yy[y0:y1, x0:x1] + 0.5) * cell)
+            c[y0:y1, x0:x1] = np.maximum(c[y0:y1, x0:x1], 1.0 - smoothstep(1.0, 1.12, t))
+            continue
         r = l["radius"] / cell
         R = int(r * 1.7) + 3
         x0, x1, y0, y1 = max(0, l["_gx"] - R), min(n, l["_gx"] + R + 1), max(0, l["_gy"] - R), min(n, l["_gy"] + R + 1)
@@ -804,7 +812,21 @@ def _paint_water(sat, cls, forest_out, h, spec, px, preview=False):
 
 def preview_image(h, spec, locs, roads, px=1024):
     """A labelled picture of the map for the app."""
-    sat, _, _ = render(h, spec, locs, roads, px, want_classes=False, water_tint=True)
+    hedges = float(((spec.get("terrain") or {}).get("hedgerows") or 0)) if spec.get("land_only") else 0.0
+    sat, cls_p, forest_p = render(h, spec, locs, roads, px, want_classes=hedges > 0, water_tint=True)
+    if hedges > 0 and cls_p is not None:
+        # the hedgerows the build will plant, drawn as dark lines over the open fields (only where they will grow)
+        from .nature import hedge_points
+        hx, hz = hedge_points(spec["size_m"], int(spec.get("seed", 1)), hedges)
+        if len(hx):
+            mpp_ = spec["size_m"] / px
+            pi = np.clip((hx / mpp_).astype(int), 0, px - 1); pj = np.clip(((spec["size_m"] - hz) / mpp_).astype(int), 0, px - 1)
+            ok = ((cls_p[pj, pi] == GRASS) | (cls_p[pj, pi] == TALL)) & (forest_p[pj, pi] == 0)
+            pi, pj = pi[ok], pj[ok]
+            dark = np.array((34, 52, 26), np.float32)
+            for oi, oj in ((0, 0), (1, 0), (0, 1)):
+                qi, qj = np.clip(pi + oi, 0, px - 1), np.clip(pj + oj, 0, px - 1)
+                sat[qj, qi] = (sat[qj, qi].astype(np.float32) * 0.35 + dark * 0.65).astype(np.uint8)
     sat = np.clip(sat.astype(np.float32) * 1.3 + 6, 0, 255).astype(np.uint8)  # in-app picture only; the game brightens the real one itself
     im = Image.fromarray(sat).convert("RGB")
     d = ImageDraw.Draw(im)

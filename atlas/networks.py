@@ -321,19 +321,22 @@ def water(h, spec, log=print):
             Q, wl = Q[:end], wl[:end]
             if len(Q) < 10:
                 continue
-            # cut the channel: bed 0.7 m under the water, banks rising from 4 m out
-            for (x, z), w in zip(Q[::2], wl[::2]):
+            # cut the channel: a bed under the water wide enough that the land cannot rise over the water anywhere
+            # across the stream piece (at least a couple of height squares), banks rising gently beyond it.
+            # Distances are measured from the stream's own line, not from the nearest square.
+            bedw = max(4.5, 0.65 * cell)
+            for (x, z), w in zip(Q, wl):
                 i, j = int(x / cell), int((size_m - z) / cell)
-                rad = int(14 / cell) + 1
+                rad = int((bedw + 16) / cell) + 1
                 x0, x1, y0, y1 = max(0, i - rad), min(n, i + rad + 1), max(0, j - rad), min(n, j + rad + 1)
                 if x0 >= x1 or y0 >= y1:
                     continue
-                d = np.hypot((xx[y0:y1, x0:x1] - i) * cell, (yy[y0:y1, x0:x1] - j) * cell)
-                prof = np.where(d < 3.5, w - 0.7, w + 0.35 + (d - 3.5) * 0.45)
+                d = np.hypot((xx[y0:y1, x0:x1] + 0.5) * cell - x, size_m - (yy[y0:y1, x0:x1] + 0.5) * cell - z)
+                prof = np.where(d < bedw, w - 0.8, w + 0.25 + (d - bedw) * 0.4)
                 sub = h[y0:y1, x0:x1]
-                cut = (d < 14) & (sub > prof)
+                cut = (d < bedw + 16) & (sub > prof)
                 sub[cut] = prof[cut]
-                wet[y0:y1, x0:x1] |= d < 9
+                wet[y0:y1, x0:x1] |= d < bedw + 5
             made.append(dict(points=[[round(float(a), 1), round(float(b), 1)] for a, b in Q],
                              level=[round(float(v), 2) for v in wl]))
         spec["_streams"] = made
@@ -638,7 +641,9 @@ def place(objs, cat, occ, spec, rng, log, locs=()):
     made = dict(ponds=0, stream=0, rail=0, crossings=0, stations=0, pylons=0, wires=0, subs=0, poles=0)
     size_m = objs.size_m
     # ---- lakes: overlapping pond squares at the lake's level, edges hidden under the banks
-    pond = _first(cat, "enoch_50x50", "pond_50x50", "enoch_50x50_clear", "lake_50x50")
+    # (pond_50x50 first: it is built around its middle. Livonia's enoch_50x50 has its corner at the origin, so
+    # each square landed 25 m off: half the lake dry and water spilling over the land beside it)
+    pond = _first(cat, "pond_50x50", "lake_50x50", "enoch_50x50", "enoch_50x50_clear")
     for lk in spec.get("_lakes_hi") or []:
         if pond is None:
             break
@@ -674,6 +679,8 @@ def place(objs, cat, occ, spec, rng, log, locs=()):
             xb, zb = np.interp(t + 12, s, P[:, 0]), np.interp(t + 12, s, P[:, 1])
             if occ.taken(float(x), float(z), 1.0):
                 continue            # under a road or a place: the stream runs through a culvert there
+            if float(objs.ground(x, z)) > (w0 + w1) / 2 + 0.3:
+                continue            # a road bank was built over it later: no water piece buried in the ground
             yaw = math.degrees(math.atan2(xb - xa, zb - za))
             pitch = math.degrees(math.atan2(w1 - w0, 24.0))
             _put(objs, piece, float(x), float((w0 + w1) / 2) - sy / 2, float(z), yaw, pitch, tag="water")

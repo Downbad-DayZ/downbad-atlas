@@ -210,8 +210,8 @@ def hedge_points(size_m, seed, amount):
         while off < D:
             t = np.arange(-D, D, 4.0)
             # gentle bends: two long waves and a slow drift, so boundaries follow the lie of the land loosely
-            w = (r.uniform(10, 30) * np.sin(t / r.uniform(420, 900) + r.uniform(0, 6.3))
-                 + r.uniform(5, 15) * np.sin(t / r.uniform(150, 300) + r.uniform(0, 6.3)) + t * r.normal(0, 0.03))
+            w = (r.uniform(25, 60) * np.sin(t / r.uniform(380, 800) + r.uniform(0, 6.3))
+                 + r.uniform(8, 22) * np.sin(t / r.uniform(120, 260) + r.uniform(0, 6.3)) + t * r.normal(0, 0.06))
             # the line is cut into lengths about one field long; each length has a hedge or not
             seglen = spacing * r.uniform(0.7, 1.4)
             seg = np.floor((t + r.uniform(0, seglen)) / seglen).astype(int)
@@ -476,6 +476,8 @@ def natural_rocks(objs, cat, occ, spec, rng, log, locs=()):
                 hgt = float(m["max"][1] - m["min"][1])
                 buried = b0 + (b1 - b0) * float(rng.random())
                 sink = (float(m["max"][1]) - (1.0 - buried) * hgt) * sc
+                if spec.get("land_only"):
+                    sink *= 1.3          # the map generator sets its rocks 30% deeper into the land
                 objs.add(m, float(x), float(z), float(rng.random() * 360.0), scale=sc, tag="rock", sink=sink)
                 wd = Catalog.size(m)
                 occ.mark_disc(float(x), float(z), max(1.0, 0.35 * max(wd[0], wd[2]) * sc))
