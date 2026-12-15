@@ -255,6 +255,7 @@ footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:w
 <footer>
   <div class="fl">
     <label class="fl small" for="name">Name <input class="field" id="name" value="New Map" maxlength="40" style="width:170px;font-family:Inter,system-ui,sans-serif"></label>
+    <button class="iconbtn" id="nameDice" aria-label="New map name" title="A new name that suits the climate. Until you type your own, the name changes with the climate."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16l-1 4zM14 6l3 3"/></svg></button>
     <label class="fl small" for="seed" title="The same seed and settings always give the same map. Change it for a different map with the same settings.">Seed <input class="field" id="seed" inputmode="numeric" style="width:100px"></label>
     <button class="iconbtn" id="dice" aria-label="New random seed" title="New random seed: same settings, a different map"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/><circle cx="16" cy="16" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg></button>
     <button class="ghost" id="copyCode" title="Copy a code that rebuilds these exact settings">Copy map code</button>
@@ -331,6 +332,28 @@ const HINTS = {
   layer: { terrain: 'How the map will look from above.', height: 'Heights only: low ground green, high ground grey and white.' },
   lakeSize: { small: 'Ponds and small mountain lakes.', medium: 'Lakes a few hundred metres long.', large: 'Big lakes, up to about a kilometre.' },
 };
+// map names that suit the climate: syllables in the style of the real places each climate comes from
+const NAME_PARTS = {
+  temperate: { a: ['Vel', 'Bor', 'Zar', 'Kras', 'Gor', 'Lis', 'Stav', 'Mog', 'Pol', 'Bel', 'Dub', 'Ost', 'Vys', 'Kam', 'Sos', 'Nov', 'Dol', 'Prud'], m: ['e', 'o', 'a', 'i', '', ''], z: ['ovo', 'ets', 'ino', 'grad', 'nitsa', 'ka', 'yevo', 'ovka', 'insk', 'echye', 'osk'] },
+  northern: { a: ['Liv', 'Kur', 'Sem', 'Tal', 'Rug', 'Dau', 'Vil', 'Ras', 'Lau', 'Pil', 'Jur', 'Kal', 'Lat', 'Mar', 'Sval'], m: ['o', 'a', 'e', 'i', ''], z: ['onia', 'ava', 'ene', 'uva', 'iai', 'enai', 'ania', 'ova', 'mark', 'land'] },
+  snow: { a: ['Sakh', 'Nord', 'Frost', 'Kol', 'Yam', 'Taim', 'Var', 'Hvit', 'Isk', 'Kar', 'Svar', 'Nar', 'Ost', 'Vind'], m: ['a', 'e', 'o', '', ''], z: ['al', 'heim', 'fjord', 'ansk', 'ura', 'vik', 'holm', 'yr', 'bergen', 'mark', 'land'] },
+  dry: { a: ['Tak', 'Zar', 'Kha', 'Nas', 'Qal', 'Bar', 'Sar', 'Dar', 'Raz', 'Mir', 'Gaz', 'Shah', 'Kor', 'Fal'], m: ['a', 'i', 'u', '', ''], z: ['istan', 'dara', 'abad', 'ar', 'ush', 'an', 'eh', 'ira', 'kand', 'zad', 'mir'] },
+  tropical: { a: ['Sel', 'Mal', 'Kai', 'Tu', 'Ar', 'No', 'Pal', 'Lu', 'Mar', 'Te', 'Vai', 'Or', 'Ko', 'Hal'], m: ['a', 'o', 'u', 'i', 'e'], z: ['va', 'una', 'oa', 'ika', 'ani', 'ora', 'atu', 'enga', 'lani', 'mo', 'nesia'] },
+};
+function mapName() {
+  const P = NAME_PARTS[S.clim[0]] || NAME_PARTS.temperate;
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  let n = '';
+  const avoid = /^(koran|quran|nazi|isis|satan|anal|rape|kkk|takistan|chernarus|livonia|sakhal|altis|stratis|tanoa|malden|namalsk|deerisle|banov|esseker|nasdara)|nig|fag/i;
+  for (let k = 0; k < 40; k++) {
+    const a = pick(P.a), z = pick(P.z);
+    let m = pick(P.m);
+    if (/^[aeiou]/.test(z) || /[aeiou]$/.test(a)) m = '';        // no two vowels clashing where the parts meet
+    n = (a + m + z).replace(/([aeiou])\1+/g, '$1');
+    if (n.length >= 5 && n.length <= 11 && !avoid.test(n)) break;
+  }
+  return n.charAt(0).toUpperCase() + n.slice(1).toLowerCase();
+}
 const CLIMATES = [['tropical', 'Tropical'], ['dry', 'Desert'], ['temperate', 'Temperate'], ['northern', 'Northern'], ['snow', 'Snow']];
 const PRESETS = [
   { id: 'chernarus', name: 'Chernarus', sub: 'Temperate', c: ['#5C703E', '#2E4628', '#787468'], set: { clim: ['temperate'], style: 'coastal', coast: 'normal', beaches: 'normal', mountains: 'rolling', land: 60, height: 380, rugged: 5, forest: 45, hedges: 5, smooth: 5, spread: 4, ground: 'chernarus', river: true, streams: 3, lakes: 2, lakeSize: 'medium' } },
@@ -357,7 +380,7 @@ const TREE_MIX = {
 
 const S = { preset: 'chernarus', clim: ['temperate'], size: 5120, style: 'coastal', coast: 'normal', beaches: 'normal', fine: false,
   mountains: 'rolling', land: 60, height: 380, rugged: 5, rocksAmt: 1.0, river: true, streams: 3, lakes: 2,
-  ground: 'chernarus', forest: 45, spread: 4, hedges: 4, smooth: 5, lakeSize: 'medium', trees: true, rocks: true, mods: false, layer: 'terrain', view: 'map',
+  nameAuto: true, ground: 'chernarus', forest: 45, spread: 4, hedges: 4, smooth: 5, lakeSize: 'medium', trees: true, rocks: true, mods: false, layer: 'terrain', view: 'map',
   spotsOn: false, spotCount: 10, spotSize: 'medium', spotRoads: false, removed: [], added: [], sculpt: [], brush: 'raise', bSize: 150, bStr: 5, seed: 1 + Math.floor(Math.random() * 99998), name: 'New Map' };
 let STATUS = null, LAST = null, BUILT = null;
 
@@ -445,6 +468,7 @@ function render() {
   const ent = Object.entries(merged);
   $('mix').innerHTML = S.trees ? ent.map(([l, [v, c]]) => `<span style="width:${v}%;background:${c}"></span>`).join('') : '';
   $('mixlab').textContent = S.trees ? ent.map(([l, [v]]) => `${l} ${Math.round(v)}%`).join(' · ') : 'No trees';
+  if (S.nameAuto && S._nameFor !== S.clim[0]) { S.name = mapName(); S._nameFor = S.clim[0]; }   // the name follows the climate until typed
   $('seed').value = S.seed; $('name').value = S.name;
   const km = S.size / 1024;
   $('mapName').textContent = S.name;
@@ -581,7 +605,8 @@ $('surprise').onclick = () => {
     land: style === 'inland' ? 100 : style === 'archipelago' ? rnd(25, 50) : rnd(40, 75), height: rnd(180, 900, 10), rugged: rnd(2, 8),
     rocksAmt: rnd(5, 15) / 10, river: Math.random() < 0.6, streams: rnd(0, 8), lakes: rnd(0, 6), lakeSize: pick(['small', 'medium', 'large']),
     forest: clim === 'dry' ? rnd(5, 20) : rnd(25, 70), spread: rnd(1, 8), hedges: rnd(0, 8), smooth: rnd(2, 8), ground: 'auto', seed: 1 + Math.floor(Math.random() * 99998) });
-  SL.forEach((x) => x.sync()); render(); changed(); toast('New random map. Press it again for another.');
+  S.nameAuto = true; S._nameFor = '';
+  SL.forEach((x) => x.sync()); render(); changed(); toast(`New random map: ${S.name}. Press it again for another.`);
 };
 $('spotsReset').onclick = () => { S.removed = []; S.added = []; changed(); };
 function worldAt(el, ev) { const r = el.getBoundingClientRect(); const u = (ev.clientX - r.left) / r.width, v = (ev.clientY - r.top) / r.height; if (u < 0 || u > 1 || v < 0 || v > 1) return null; return [u * S.size, (1 - v) * S.size]; }
@@ -712,7 +737,8 @@ $('quitBtn').onclick = async () => { const r = await api('/api/quit', {}); if (r
 // ---- seed, name, codes
 $('dice').onclick = () => { S.seed = 1 + Math.floor(Math.random() * 99998); changed(); };
 $('seed').onchange = () => { const v = parseInt($('seed').value, 10); if (v > 0) { S.seed = v; changed(); } else render(); };
-$('name').onchange = () => { S.name = ($('name').value || 'New Map').replace(/[^\w \-]/g, '').slice(0, 40) || 'New Map'; render(); };
+$('name').onchange = () => { S.name = ($('name').value || 'New Map').replace(/[^\w \-]/g, '').slice(0, 40) || 'New Map'; S.nameAuto = false; render(); };
+$('nameDice').onclick = () => { S.nameAuto = true; S.name = mapName(); S._nameFor = S.clim[0]; render(); };
 const CODE_KEYS = ['clim', 'size', 'style', 'coast', 'beaches', 'fine', 'mountains', 'land', 'height', 'rugged', 'rocksAmt', 'river', 'streams', 'lakes', 'ground', 'forest', 'spread', 'hedges', 'lakeSize', 'smooth', 'trees', 'rocks', 'seed', 'spotsOn', 'spotCount', 'spotSize', 'spotRoads', 'removed', 'added', 'sculpt'];
 // map codes: ATLAS2 keeps every setting by name, so codes keep working when settings are added later
 const CODE1_KEYS = ['clim', 'size', 'style', 'coast', 'beaches', 'fine', 'mountains', 'land', 'height', 'rugged', 'rocksAmt', 'river', 'streams', 'lakes', 'ground', 'forest', 'spread', 'trees', 'rocks', 'seed', 'spotsOn', 'spotCount', 'spotSize', 'spotRoads', 'removed', 'added', 'sculpt'];
