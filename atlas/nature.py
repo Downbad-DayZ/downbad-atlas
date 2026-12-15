@@ -187,6 +187,74 @@ def _put(objs, pool, xs, zs, rng, scale_lo, scale_hi, tag, sink=0.25):
     return len(xs)
 
 
+def hedge_points(size_m, seed, amount):
+    """Hedgerows: the lines of trees and bushes that split open farmland into fields. A patchwork of gently wavy
+    field boundaries, turned to a random angle for the map, with fields of uneven size. Not every boundary has a
+    hedge, and the ones that do have gaps in them. Returns the points along the kept hedges (x, z), about 4 m
+    apart. amount 0..10: 0 none, 10 small fields and almost every boundary hedged."""
+    if amount <= 0:
+        return np.zeros(0), np.zeros(0)
+    r = np.random.default_rng(seed + 977)
+    k = float(amount) / 10.0
+    spacing = 620.0 - 380.0 * k                  # field width: about 580 m at 1, 240 m at 10
+    keep = 0.30 + 0.45 * k                       # share of field boundaries that have a hedge
+    ang0 = r.uniform(0, np.pi / 2)
+    cx = cz = size_m / 2.0
+    D = size_m * 0.75
+    xs_all, zs_all = [], []
+    for fam in range(2):
+        ang = ang0 + fam * np.pi / 2 + r.normal(0, 0.06)
+        ux, uz = np.cos(ang), np.sin(ang)        # along the lines
+        vx, vz = -uz, ux                          # across them
+        off = -D + r.uniform(0, spacing)
+        while off < D:
+            t = np.arange(-D, D, 4.0)
+            # gentle bends: two long waves and a slow drift, so boundaries follow the lie of the land loosely
+            w = (r.uniform(10, 30) * np.sin(t / r.uniform(420, 900) + r.uniform(0, 6.3))
+                 + r.uniform(5, 15) * np.sin(t / r.uniform(150, 300) + r.uniform(0, 6.3)) + t * r.normal(0, 0.03))
+            # the line is cut into lengths about one field long; each length has a hedge or not
+            seglen = spacing * r.uniform(0.7, 1.4)
+            seg = np.floor((t + r.uniform(0, seglen)) / seglen).astype(int)
+            has = r.random(seg.max() - seg.min() + 1) < keep
+            on = has[seg - seg.min()]
+            # gaps: field gates and broken stretches, 10 to 30 m, now and then
+            gate = np.sin(t / r.uniform(60, 140) + r.uniform(0, 6.3)) > 0.93
+            on &= ~gate
+            px_ = cx + ux * t + vx * (off + w) + r.normal(0, 1.0, len(t))
+            pz_ = cz + uz * t + vz * (off + w) + r.normal(0, 1.0, len(t))
+            ins = on & (px_ > 5) & (px_ < size_m - 5) & (pz_ > 5) & (pz_ < size_m - 5)
+            xs_all.append(px_[ins]); zs_all.append(pz_[ins])
+            off += spacing * r.uniform(0.65, 1.35)
+    if not xs_all:
+        return np.zeros(0), np.zeros(0)
+    return np.concatenate(xs_all), np.concatenate(zs_all)
+
+
+def _hedges(objs, occ, hx_all, hz_all, fm, region, cls, locs, trees, bushes, rng, size_m):
+    """Plants the hedgerow points that fall on open grass of this climate's part of the map: trees with bushes
+    between them, and a looser second row of bushes along part of it so it reads as a hedge."""
+    from .surface import GRASS, TALL
+    if not len(hx_all) or not (trees or bushes):
+        return 0
+    hc = _sample(cls, size_m, hx_all, hz_all)
+    ok = ((hc == GRASS) | (hc == TALL)) & (_sample(fm, size_m, hx_all, hz_all) == 0) & \
+         (_sample(region.astype(np.uint8), size_m, hx_all, hz_all) > 0) & _away(hx_all, hz_all, locs)
+    hx, hz = hx_all[ok], hz_all[ok]
+    if not len(hx):
+        return 0
+    ok = ~occ.lookup(hx, hz) & (objs.ground(hx, hz) > 2.5)
+    hx, hz = hx[ok], hz[ok]
+    tr = rng.random(len(hx)) < (0.5 if bushes else 0.8)
+    n = _put(objs, trees, hx[tr], hz[tr], rng, 0.75, 1.2, "tree", sink=0.25)
+    if bushes:
+        ex = rng.random(len(hx)) < 0.7
+        bx = np.concatenate([hx[~tr], hx[ex] + rng.normal(0, 2.5, int(ex.sum()))])
+        bz = np.concatenate([hz[~tr], hz[ex] + rng.normal(0, 2.5, int(ex.sum()))])
+        ok = ~occ.lookup(bx, bz)
+        n += _put(objs, bushes, bx[ok], bz[ok], rng, 0.8, 1.3, "bush", sink=0.05)
+    return n
+
+
 def plant(objs, cat, occ, forest_mask, cls, spec, rng, log, locs=(), mod_trees=(), mod_bushes=(), share=0.0,
           lib_trees=(), lib_bushes=()):
     """Forests and everything that grows, one biome at a time."""
@@ -200,8 +268,10 @@ def plant(objs, cat, occ, forest_mask, cls, spec, rng, log, locs=(), mod_trees=(
     bpx = None
     if field is not None:
         bpx = biome_px(field, S)
-    total = dict(trees=0, bushes=0, dead=0, lone=0)
+    total = dict(trees=0, bushes=0, dead=0, lone=0, hedge=0)
     spread = float(np.clip((spec.get("terrain") or {}).get("tree_spread", 0) or 0, 0, 10)) / 10.0
+    hedges = float(np.clip((spec.get("terrain") or {}).get("hedgerows", 0) or 0, 0, 10))
+    hx_all, hz_all = hedge_points(size_m, seed, hedges)
     for bi, biome in enumerate(names):
         region = (bpx == bi) if bpx is not None else np.ones(forest_mask.shape, bool)
         if not region.any():
@@ -213,6 +283,13 @@ def plant(objs, cat, occ, forest_mask, cls, spec, rng, log, locs=(), mod_trees=(
             n0 = objs.count()
             _pop.plant_forests(objs, cat, occ, fm, cls, sp, rng, log, mod_trees, mod_bushes, share, lib_trees, lib_bushes, locs=locs)
             total["trees"] += objs.count() - n0
+            if len(hx_all):    # hedgerows of the same trees and bushes this climate's forests were just planted with
+                from collections import Counter as _C
+                tg_ = objs.tags[n0:] if hasattr(objs, "tags") else []
+                nm_ = objs.names[n0:]
+                tp = [cat.by_path[p_] for p_, c_ in _C(p_ for p_, t_ in zip(nm_, tg_) if t_ == "tree").most_common(12) if p_ in cat.by_path]
+                bp = [cat.by_path[p_] for p_, c_ in _C(p_ for p_, t_ in zip(nm_, tg_) if t_ == "bush").most_common(8) if p_ in cat.by_path]
+                total["hedge"] += _hedges(objs, occ, hx_all, hz_all, fm, region, cls, locs, tp, bp, rng, size_m)
             continue
         con, con_s, bro, bro_s, bushes, dead = _pools(cat, biome)
         if mod_trees and share > 0 and biome != "snow":
@@ -312,8 +389,12 @@ def plant(objs, cat, occ, forest_mask, cls, spec, rng, log, locs=(), mod_trees=(
         bx, bz = ox[pickb] + rng.normal(0, 6, int(pickb.sum())), oz[pickb] + rng.normal(0, 6, int(pickb.sum()))
         ok = ~occ.lookup(bx, bz)
         total["bushes"] += _put(objs, bushes, bx[ok], bz[ok], rng, 0.7, 1.2, "bush", sink=0.05)
+        # --- hedgerows across the open fields: trees with bushes between them, only on open grass
+        total["hedge"] += _hedges(objs, occ, hx_all, hz_all, fm, region, cls, locs, (bro + con) if biome == "temperate" else (con + bro), bushes, rng, size_m)
         log(f"Forests ({biome}): {total['trees']:,} trees so far")
     land_km2 = float((objs.h > 1.0).sum()) * objs.cell ** 2 / 1e6
+    if total["hedge"]:
+        log(f"Hedgerows: {total['hedge']:,} trees and bushes in lines splitting up the open fields.")
     log(f"Forests: {total['trees']:,} trees, {total['lone']:,} lone trees and copses in the open, {total['bushes']:,} bushes "
         f"({total['bushes'] / max(land_km2, 1e-6):,.0f} per km2), {total['dead']:,} fallen trunks and stumps.")
     return sum(total.values())
