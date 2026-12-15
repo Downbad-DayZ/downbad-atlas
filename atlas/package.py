@@ -66,6 +66,9 @@ def make(name, code, settings, paths, job):
         ("the building lots data", os.path.join(out_dir, f"{cls}-building-lots.json"), os.path.join(dest, "Building lots.json")),
         ("the map picture", os.path.join(out_dir, "CETool", cls, "map.png"), os.path.join(dest, "6 - Pictures", "map.png")),
         ("the satellite with roads", os.path.join(src, "satellite_built.png"), os.path.join(dest, "6 - Pictures", "satellite with roads.png")),
+        # the map's whole working folder from the P: drive (world, ground materials and textures, sources), laid
+        # out so it can be copied straight onto P: and every path inside it is right
+        ("the work drive folder", os.path.join(work, export.ROOT, cls), os.path.join(dest, "7 - Work drive (P)", export.ROOT, cls)),
     ]
     for i, (label, a, b) in enumerate(steps):
         job.progress = 0.05 + 0.6 * i / len(steps)
@@ -134,6 +137,8 @@ WHAT IS IN THIS FOLDER
 4 - Economy editor          A project for the CE tool in DayZ Tools (loot, infected and animal zones).
 5 - AI pathing              Makes the map's own AI pathing file (navmesh) so infected and animals move properly.
 6 - Pictures                The in-game map picture, the satellite with roads, and Workshop preview pictures.
+7 - Work drive (P)          The map's whole working folder for the P: drive: world config, ground materials and
+                            textures, and sources. Copy the DownBadAtlas folder inside it onto P:\\ (section D).
 Building lots.txt / .json   Every flat building spot: number, position (X / Z), size and height.
 Map code.txt                Paste into DownBad Atlas to get these exact settings back.
 
@@ -179,8 +184,14 @@ A map made with vanilla DayZ assets only needs no permission.
 D. OPEN IT IN TERRAIN BUILDER
 -----------------------------
 Terrain Builder comes with DayZ Tools. Mount the P: drive first (DayZ Tools > Tools > Mount the Work Drive).
-1. Copy the "3 - Terrain Builder" folder somewhere on P:, for example P:\\{cls}_tb\\.
-2. Start Terrain Builder and make a new project (File > New) inside that folder.
+The game's own models must be on P: too (DayZ Tools > Extract Game Data, done once), and so must any mod whose
+trees or rocks the map uses.
+1. Copy the "DownBadAtlas" folder from "7 - Work drive (P)" onto P:\\ (merge it if P:\\DownBadAtlas is already
+   there). The map is then at P:\\DownBadAtlas\\{cls}, with its world config in "world", its ground materials and
+   textures in "data", and its sources in "source". The ground layer list points at those materials, so the
+   folder has to sit exactly there. Everything in "3 - Terrain Builder" is in that source folder too (the object
+   files and libraries in source\\terrain_builder), so the steps below use the copy on P:.
+2. Start Terrain Builder and make a new project (File > New), saving it in P:\\DownBadAtlas\\{cls}\\source\\.
 3. Set the map frame (the project's terrain settings) to match this map:
      Location:   Easting 200000, Northing 0
      Terrain grid:   {grid} x {grid}, cell size {cell:g} m   (= {size_m} m across)
@@ -188,18 +199,19 @@ Terrain Builder comes with DayZ Tools. Mount the P: drive first (DayZ Tools > To
    Terrain Builder asks for these when you make the project, or under the map frame's properties.
 4. Heights: import "heightmap.asc" (File > Import > Terrain). It is already set to start at Easting 200000.
 5. Ground: import "satellite.png" as the satellite image and "mask.png" as the surface mask, and point the
-   project's layers setting at "layers.cfg". The ground textures it lists are in the map's own mod
-   (P:\\DownBadAtlas\\{cls}\\data after a build).
-6. Object templates: in the Template Library window, load the libraries in "objects" (atlas_trees.tml,
+   project's layers setting at "layers.cfg" (all three in P:\\DownBadAtlas\\{cls}\\source). The ground materials
+   it lists are in P:\\DownBadAtlas\\{cls}\\data.
+6. Object templates: in the Template Library window, load the libraries in source\\terrain_builder (atlas_trees.tml,
    atlas_bushes.tml, atlas_rocks.tml, atlas_roads.tml, atlas_water.tml...). They list every model the map uses.
    If a library will not load in your version of Terrain Builder, make the libraries yourself from the same
    models: the object files only need template names that match the model file names (t_piceaabies_2fb_summer
    for t_piceaabies_2fb_summer.p3d, and so on).
-7. Objects: File > Import > Objects, once for each "objects_*.txt" file. Each line is
+7. Objects: File > Import > Objects, once for each "objects_*.txt" file in source\\terrain_builder. Each line is
      "template name";X;Y;yaw;pitch;roll;scale;relative height;
    (X already includes the 200000 easting.) Import the trees last: they are by far the biggest file.
-8. From here it is a normal Terrain Builder project: edit, then export the world (.wrp) and build it with
-   Addon Builder as you would any terrain. To keep using Atlas for this map instead, change things in Atlas
+8. From here it is a normal Terrain Builder project: edit, then export the world (.wrp) into
+   P:\\DownBadAtlas\\{cls}\\world (replacing {cls}.wrp) and pack the world and data folders with Addon Builder
+   as you would any terrain (prefixes DownBadAtlas\\{cls}\\world and DownBadAtlas\\{cls}\\data). To keep using Atlas for this map instead, change things in Atlas
    and rebuild there: Atlas does not read Terrain Builder projects back.
 
 
