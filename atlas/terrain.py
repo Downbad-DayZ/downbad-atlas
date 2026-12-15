@@ -762,8 +762,8 @@ def grade_highways(h, size_m, lines, log=lambda s: None, half_w=None, skirt=26.0
             K[sl_] += kk
             np.maximum(W[sl_], w, out=W[sl_])
             C[sl_] |= d <= half_w + 0.5 * cell
-            if r0_ < 0.5:      # the road itself is crossing water here: its banked sides slope down into it
-                X[sl_] |= w > 0
+            if r0_ < 0.5:      # the road itself is crossing water here: its banked sides slope down into it,
+                X[sl_] |= d <= half_w + 14.0      # just beside the road, never a long way up and down the river
         sub = h[Y0:Y1, X0:X1]
         T = np.where(K > 0, A / np.maximum(K, 1e-30), sub)
         new = sub * (1 - W) + T * W

@@ -239,7 +239,21 @@ def level_spots(h, spec, spots, log=lambda s: None):
     cell = float(spec["size_m"]) / n
     for s in spots:
         r = s["r"]
-        skirt = max(30.0, r * 0.6)
+        # the slope from the pad out to the natural land: wider where the pad sits far above or below the land
+        # around it, so it eases in gently instead of standing as a bank or a pit
+        w0 = _window(h, cell, s["x"], s["z"], spot_reach(s) + 60.0)
+        skirt = max(60.0, r * 0.9)
+        if w0 is not None:
+            (a0, a1, b0, b1), _ = w0
+            yy0, xx0 = np.mgrid[a0:a1, b0:b1].astype(np.float32)
+            t0 = spot_t(s, (xx0 + 0.5) * cell, float(spec["size_m"]) - (yy0 + 0.5) * cell)
+            sub0 = h[a0:a1, b0:b1]
+            inner0 = t0 <= 1.0
+            if inner0.any():
+                ht0 = max(float(np.median(sub0[inner0])), 2.5)
+                ring0 = (t0 > 1.0) & (t0 * r < r + 60.0)
+                if ring0.any():
+                    skirt = float(np.clip(np.percentile(np.abs(sub0[ring0] - ht0), 90) * 6.0, skirt, 300.0))
         w = _window(h, cell, s["x"], s["z"], spot_reach(s) + skirt)
         if w is None:
             continue
@@ -258,6 +272,18 @@ def level_spots(h, spec, spots, log=lambda s: None):
         t = np.clip((d - r) / skirt, 0.0, 1.0)
         t = t * t * (3.0 - 2.0 * t)
         sub[...] = ht + (sub - ht) * t
+        # then smooth the slope round the pad (not the pad itself): no creases where the uneven outline bends,
+        # and the blend runs into the natural land without a seam
+        from .noise import box_blur
+        k_ = max(1, int(round(18.0 / cell)))
+        ring = (d - r) / skirt
+        # full smoothing over the slope, fading out toward the natural land, and a light touch on the pad's own
+        # outer edge (the last few metres), so pad and slope meet without a crease
+        wgt = np.where(ring < 0, np.clip(1.0 + ring * skirt / max(8.0, 0.06 * r), 0, 1) * 0.5,
+                       np.clip((1.0 - ring) / 0.35, 0, 1)).astype(np.float32)
+        for _ in range(4):
+            soft = box_blur(sub, k_)
+            sub[...] = sub + (soft - sub) * wgt
         s["height"] = round(ht, 1)
 
 
