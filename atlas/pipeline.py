@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.20.0"
+VERSION = "1.20.1"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "snow", "mods")
@@ -247,8 +247,20 @@ def _fill_pockets(h, log=print, low=0.6, to=1.6):
         return
     pad = np.ones((n + 2, n + 2), np.uint8) * 255     # a ring of sea round the map joins everything that reaches an edge
     pad[1:-1, 1:-1] = np.where(wetm, 255, 0)
-    im = _Im.fromarray(pad, "L")
+    im = _Im.fromarray(pad, "L").copy()     # (a copy: an image made straight from an array cannot be painted on)
     _ID.floodfill(im, (0, 0), 128)
+    # the river and the lakes along it count as real water too, wherever they are (on an inland map they never
+    # reach the sea): every hollow joined to them is kept
+    from . import layout as _lay_
+    rm = _lay_.RIVER.get("mask")
+    if rm is not None and rm.shape == h.shape:
+        for _ in range(50):
+            a_ = np.asarray(im)[1:-1, 1:-1]
+            seeds = np.argwhere(rm & wetm & (a_ == 255))
+            if not len(seeds):
+                break
+            j_, i_ = seeds[0]
+            _ID.floodfill(im, (int(i_) + 1, int(j_) + 1), 128)
     sea = np.asarray(im)[1:-1, 1:-1] == 128
     pockets = wetm & ~sea
     if pockets.any():
@@ -428,6 +440,9 @@ def _make_world(spec, log=print):
         h = terrain.generate_heights(spec, log)
     if spec.get("land_only"):
         _smooth_land(h, spec, log)        # (with fine land too: it was skipped there)
+    if spec.get("land_only"):
+        from . import layout as _lay0
+        _lay0.RIVER.clear()        # (a river from the map previewed before must not count for this one)
     if (spec.get("terrain") or {}).get("river") and not spec.get("wild"):
         from . import layout as _lay
         _lay._water(h, spec["size_m"] / h.shape[0], int(spec.get("seed", 1)), log,

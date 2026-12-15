@@ -123,6 +123,29 @@ def _slope(h, cell):
     return np.degrees(np.arctan(np.hypot(gx, gy)))
 
 
+def _big_land(land, share=0.1):
+    """The landmasses that hold at least a tenth of all the land (the main island, or both of twin islands),
+    without the small islands off the coast."""
+    from PIL import Image as _Im, ImageDraw as _ID
+    if not land.any():
+        return land
+    im = _Im.fromarray(np.where(land, 255, 0).astype(np.uint8), "L").copy()
+    total = int(land.sum())
+    keep = np.zeros_like(land)
+    for _ in range(400):
+        a = np.asarray(im)
+        left = np.argwhere(a == 255)
+        if not len(left):
+            break
+        j, i = left[0]
+        _ID.floodfill(im, (int(i), int(j)), 128)
+        comp = np.asarray(im) == 128
+        if comp.sum() >= share * total:
+            keep |= comp
+        im.paste(0, mask=_Im.fromarray((comp * 255).astype(np.uint8), "L"))
+    return keep if keep.any() else land
+
+
 def find_spots(h, spec, log=lambda s: None):
     """Flat building spots: picked on the flattest open land away from the sea and from each other, minus the
     ones removed by hand, plus the ones added by hand. Returns a list of spots (not yet levelled)."""
@@ -140,6 +163,7 @@ def find_spots(h, spec, log=lambda s: None):
     cc = cell * step
     sl = _slope(hc, cc)
     land = hc > 3.0
+    land &= _big_land(land)   # never on a small island off the coast: a road would have to cross the sea to it
     # metres to the sea, roughly: grow the sea a ring at a time
     sea_d = np.full(hc.shape, 1e9, np.float32)
     ring = ~land
