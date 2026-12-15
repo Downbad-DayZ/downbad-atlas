@@ -291,7 +291,8 @@ STEP 3 - ADD THE MAPFRAME (the map's size and position; this is the important on
 
       LOCATION tab
         Name ...................... <<CLS>>
-        Output root folder ........ P:\DownBadAtlas\<<CLS>>\data\layers
+        Output root folder ........ P:\DownBadAtlas\<<CLS>>\data
+                                    (Terrain Builder adds the "layers" folder inside it by itself)
         Easting ................... 200000
         Northing .................. 0
 
@@ -312,10 +313,13 @@ STEP 3 - ADD THE MAPFRAME (the map's size and position; this is the important on
         covered" may show in the middle. It is harmless: the edge tiles run past the map, and the game build
         Atlas made uses the same tiles.
 
-      PROCESSING tab
-        Layers config: click the small "..." button next to it and pick
-            P:\DownBadAtlas\<<CLS>>\source\layers.cfg
-        (The yellow warning triangle on this tab goes away once this is set.)
+      PROCESSING tab - three file boxes, each with a small "..." button to pick the file. Pick EXACTLY these
+      (a wrong file in a box gives errors like "Debugger info - '...strange characters...' is not a value"):
+        Satellite image ........... P:\DownBadAtlas\<<CLS>>\source\satellite.png
+        Surface mask .............. P:\DownBadAtlas\<<CLS>>\source\mask.png
+        Layers config ............. P:\DownBadAtlas\<<CLS>>\source\layers.cfg
+        (Leave the buttons on this tab alone for now. The yellow warning triangle goes away once the boxes
+        are filled in.)
 
    d. Click OK. Save (Ctrl+S).
    Can't see the Mapframes panel later? Top menu: Window > Mapframe View.
@@ -333,9 +337,10 @@ STEP 5 - THE SATELLITE IMAGE AND GROUND MASK (the colours and ground textures)
    b. If it asks for position and size, use: left edge (Easting) 200000, resolution <<MPP>> m per pixel, and
       the top edge at <<SIZE>> (Northing) - or the bottom edge at 0 if it asks for the bottom.
    c. Do the same for  mask.png  (same folder, same numbers).
-   d. In the Mapframes panel, right-click your mapframe > Properties > Samplers tab, and choose satellite.png
-      as the satellite image and mask.png as the surface mask, if it has boxes for them. OK. Save.
+   d. Make sure the mapframe's Processing tab still points at satellite.png and mask.png (step 3c). OK. Save.
    Check: the satellite picture lines up with the hills (lakes in the hollows, beaches by the sea).
+   (Importing the images is only so you can SEE them in Terrain Builder. The game's ground comes from the
+   files picked on the Processing tab.)
 
 STEP 6 - THE OBJECT TEMPLATES (tells Terrain Builder which 3D model each object is)
    a. Find the panel that lists template libraries (if hidden: top menu Window, and look for "Templates" or
@@ -366,7 +371,10 @@ STEP 8 - SEE IT IN 3D (optional)
    "DayZ:Buldozer for Terrain Builder".
 
 STEP 9 - PUT YOUR CHANGES IN THE GAME
-   a. In the mapframe's Properties > Processing tab, click "Generate layers" (makes the ground textures).
+   a. ONLY if you changed the satellite image or the mask: in the mapframe's Properties > Processing tab,
+      check the three file boxes (step 3c) are filled in, then click "Generate layers". It remakes the ground
+      tiles in P:\DownBadAtlas\<<CLS>>\data\layers (Atlas already made them, so skip this if you did not
+      change those images).
    b. Top menu: File > Export > World. Save it as  P:\DownBadAtlas\<<CLS>>\world\<<CLS>>.wrp
       (yes, replace the one Atlas made).
    c. Pack it with Addon Builder (DayZ Tools launcher > Addon Builder): pack the folder
@@ -402,6 +410,13 @@ G. SOMETHING WENT WRONG
 The map does not show in the DayZ Launcher ....... You picked the Addons folder instead of @Atlas_<<CLS>>, or
                                                   the mod is not ticked in the MODS tab.
 Terrain Builder: "File > New" shows no options .. Normal. The settings are on the mapframe: D, step 3.
+Terrain Builder: "Can't load image from file 'p:\'" / "Unable to open the image file" when generating layers
+                                                  The Satellite image / Surface mask boxes on the mapframe's
+                                                  Processing tab are empty: D, step 3c. (Generate layers is
+                                                  only needed if you changed those images: D, step 9a.)
+Terrain Builder: "Debugger info - '(strange characters)' is not a value" / "No entry ..."
+                                                  A wrong file is in one of the Processing tab boxes, usually an
+                                                  image in the Layers config box. It must be layers.cfg: D, 3c.
 Terrain Builder: terrain stays flat ............. You imported the heightmap but did not "Rebuild terrain":
                                                   D, step 4c.
 Terrain Builder: satellite in the wrong place .... Check Easting 200000 / Northing 0 on the mapframe's
