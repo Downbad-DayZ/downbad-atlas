@@ -183,6 +183,22 @@ def run_unpack(path, everything, settings, job):
         job.running = False
 
 
+def run_package(name, code, settings, job):
+    """Get files: everything the built map is made of, in one folder and a zip, with a README."""
+    job.running, job.error, job.result, job.progress = True, None, None, 0.01
+    try:
+        from . import package as _package
+        _, paths = build.check_setup(settings)
+        paths = dict(paths, output_dir=settings.get("output_dir") or os.path.join(APP_DIR, "output"))
+        job.result = _package.make(name, code, settings, paths, job)
+        job.progress = 1.0
+    except Exception as e:
+        job.error = str(e)
+        job.log("STOPPED: " + str(e))
+    finally:
+        job.running = False
+
+
 def run_harvest(extra, settings, job):
     job.running, job.error, job.result, job.progress = True, None, None, 0.01
     try:
@@ -613,6 +629,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(dict(error="A build is still running. Wait for it to finish, or quit anyway and lose it."), 409)
                 threading.Timer(0.4, lambda: os._exit(0)).start()
                 return self._send(dict(ok=True))
+            if path == "/api/package":
+                if JOB.running:
+                    return self._send(dict(error="Something is still running. Wait for it to finish."), 409)
+                nm = str(data.get("name") or "").strip()
+                if not nm:
+                    return self._send(dict(error="The map needs a name."), 400)
+                JOB.lines = []
+                _run_job(run_package, nm, str(data.get("code") or "")[:20000], load_settings(), JOB)
+                return self._send(dict(started=True))
             if path == "/api/openfolder":
                 target = {"data": APP_DIR, "output": load_settings().get("output_dir") or os.path.join(APP_DIR, "output")}.get(data.get("what"))
                 if target and os.path.isdir(target) and hasattr(os, "startfile"):

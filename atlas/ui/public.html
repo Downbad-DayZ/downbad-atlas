@@ -261,6 +261,7 @@ footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:w
     <button class="ghost" id="pasteCode" title="Paste a map code someone shared to load their exact settings">Use a code…</button>
   </div>
   <div class="fl">
+    <button class="ghost" id="getFiles" title="Every file of the map you built: the mod, the server files, Terrain Builder files, pictures, and a README on playing it, running it on a server, the Steam Workshop and Terrain Builder. One folder and a zip.">Get files</button>
     <button class="ghost" id="openOut" title="Open the folder your finished maps are saved in">Output folder</button>
     <button class="play" id="playBtn" disabled title="Start DayZ offline on the map you last built">Play</button>
     <button class="go" id="buildBtn">BUILD MAP</button>
@@ -697,6 +698,14 @@ $('buildBtn').onclick = async () => {
 async function play() { if (!BUILT) return; const r = await api('/api/open', { what: 'play', cls: BUILT }); if (r && r.error) toast(r.error); else toast('Starting DayZ… hold E to fly, C jumps between spots.'); }
 $('playBtn').onclick = play; $('buildPlay').onclick = () => { $('buildDlg').classList.remove('on'); play(); };
 $('buildHide').onclick = () => $('buildDlg').classList.remove('on');
+$('getFiles').onclick = async () => {
+  const o = {}; CODE_KEYS.forEach((k) => { o[k] = S[k]; }); o.v = $('verPill').textContent;
+  const code = 'ATLAS2-' + btoa(JSON.stringify(o)).replace(/=+$/, '');
+  const r = await api('/api/package', { name: S.name || 'New Map', code });
+  if (r.error) { toast(r.error); return; }
+  const res = await follow(`Getting every file for ${S.name || 'New Map'}`);
+  if (res && res.folder) { $('buildTitle').textContent = 'All files are ready'; toast('Done: the folder is open, and there is a zip of it next to it. Start with README.txt.'); }
+};
 $('openOut').onclick = async () => { const r = await api('/api/openfolder', { what: 'output' }); if (r.error) toast(r.error); };
 $('quitBtn').onclick = async () => { const r = await api('/api/quit', {}); if (r.error) toast(r.error); else document.body.innerHTML = '<p style="padding:40px;font-family:system-ui">Atlas has closed. You can close this window.</p>'; };
 
