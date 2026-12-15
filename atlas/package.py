@@ -123,147 +123,296 @@ def readme(name, cls, size_m, grid, sat_px, info):
     tex = 30.0 if size_m == 15360 else export.TEX_CELL
     cell = (size_m / grid) if size_m and grid else 0
     mpp = (size_m / sat_px) if size_m and sat_px else 1.0
-    return f"""DOWNBAD ATLAS - {name}
-{'=' * (16 + len(name))}
-Made with DownBad Atlas {info.get('version') or ''} on {time.strftime('%Y-%m-%d')}.
-Map class name: {cls}    Size: {size_m} x {size_m} m ({km:.1f} km)    Heights: {grid} x {grid} at {cell:g} m
-Mod folder: @Atlas_{cls}    Server mission: dayzOffline.{cls}
+    vals = {"NAME": name, "CLS": cls, "SIZE": str(size_m), "KM": f"{km:.1f}", "GRID": str(grid), "CELL": f"{cell:g}",
+            "SATPX": str(sat_px), "MPP": f"{mpp:g}", "TEX": f"{tex:g}", "VER": str(info.get("version") or ""),
+            "DATE": time.strftime("%Y-%m-%d"), "LINE": "=" * (16 + len(name))}
+    t = README
+    for k, v in vals.items():
+        t = t.replace("<<" + k + ">>", v)
+    return t
+
+
+README = r"""DOWNBAD ATLAS - <<NAME>>
+<<LINE>>
+Made with DownBad Atlas <<VER>> on <<DATE>>.
+
+THIS MAP AT A GLANCE (you will need these numbers below)
+    Map name ............................ <<NAME>>
+    Class name (the map's short name) ... <<CLS>>
+    Size ................................ <<SIZE>> x <<SIZE>> metres (<<KM>> km across)
+    Height grid ......................... <<GRID>> x <<GRID>> points, one every <<CELL>> m
+    Satellite image ..................... <<SATPX>> x <<SATPX>> pixels, <<MPP>> m per pixel
+    Mod folder .......................... @Atlas_<<CLS>>
+    Server mission folder ............... dayzOffline.<<CLS>>
+
+Read only the part you need:
+    A. Play it yourself
+    B. Put it on a server
+    C. Publish it on the Steam Workshop
+    D. Open and edit it in Terrain Builder
+    E. Make the AI pathing file (so zombies and animals walk properly)
+    F. Change loot, zombies and animals
+    G. Something went wrong
+
+
+WORDS USED IN THIS FILE
+-----------------------
+Mod .............. A folder whose name starts with @. DayZ loads maps and add-ons from mod folders.
+PBO .............. The packed files inside a mod's "Addons" folder. You never need to open them.
+Key (.bikey) ..... A small file that lets a server check the mod is the real one.
+Mission .......... The server's game rules for a map (loot, spawns, weather). A folder in "mpmissions".
+DayZ Tools ....... Free tools from the makers of DayZ. In Steam: Library > the drop-down at the top left
+                   > tick "Tools" > find "DayZ Tools" > Install. Start it with Play; a small launcher
+                   window opens with buttons for each tool (Terrain Builder, Addon Builder, Publisher...).
+Work drive (P:) .. A pretend drive called P: that DayZ Tools uses as its workshop. It must be "mounted"
+                   (switched on) before Terrain Builder or Addon Builder will work. See D, step 0.
+
 
 WHAT IS IN THIS FOLDER
 ----------------------
-1 - Mod                     The finished map as a DayZ mod (@Atlas_{cls}). This is what players need.
-2 - Server                  The server mission (mpmissions\\dayzOffline.{cls}) and the server key (keys).
-3 - Terrain Builder         Everything to open and edit the map in Terrain Builder: heightmap, satellite image,
-                            ground mask, ground layer list, and every object (objects folder).
-4 - Economy editor          A project for the CE tool in DayZ Tools (loot, infected and animal zones).
-5 - AI pathing              Makes the map's own AI pathing file (navmesh) so infected and animals move properly.
-6 - Pictures                The in-game map picture, the satellite with roads, and Workshop preview pictures.
-7 - Work drive (P)          The map's whole working folder for the P: drive: world config, ground materials and
-                            textures, and sources. Copy the DownBadAtlas folder inside it onto P:\\ (section D).
-Building lots.txt / .json   Every flat building spot: number, position (X / Z), size and height.
-Map code.txt                Paste into DownBad Atlas to get these exact settings back.
+1 - Mod                     The finished map as a DayZ mod (@Atlas_<<CLS>>). This is what players need.
+2 - Server                  The server's mission folder and the key.
+3 - Terrain Builder         The heightmap, satellite image, ground mask, ground layer list and every object,
+                            for editing the map in Terrain Builder. (Also inside folder 7, see section D.)
+4 - Economy editor (CE tool)  A project for the CE tool in DayZ Tools: loot, zombie and animal zones.
+5 - AI pathing              A helper that makes the map's own AI pathing file.
+6 - Pictures                The in-game map, the satellite image with roads, and Workshop preview pictures.
+7 - Work drive (P)          The map's complete working folder for the P: drive. Needed for Terrain Builder.
+Building lots.txt / .json   Every flat building spot: its number, position (X / Z), size and height.
+Map code.txt                A code you can paste into DownBad Atlas ("Use a code...") to get these exact
+                            settings back.
 
 
+=====================================================================================================
 A. PLAY IT YOURSELF
--------------------
-1. Copy the folder "1 - Mod\\@Atlas_{cls}" into your DayZ game folder
-   (usually C:\\Program Files (x86)\\Steam\\steamapps\\common\\DayZ).
-2. Easiest: in DownBad Atlas, press Play. Or use the DayZ launcher: Mods > Add local mod > pick the
-   @Atlas_{cls} folder, then start an offline game on the mission dayzOffline.{cls}.
+=====================================================================================================
+Easiest way: in DownBad Atlas, press Play. That is all.
+
+Without Atlas:
+1. Find your DayZ game folder. In Steam: right-click DayZ > Manage > Browse local files. A folder opens;
+   it is usually  C:\Program Files (x86)\Steam\steamapps\common\DayZ
+2. Copy the folder  1 - Mod\@Atlas_<<CLS>>  into that DayZ folder (next to DayZ_x64.exe).
+3. Start the DayZ Launcher (Steam > DayZ > Play). Go to the MODS tab, choose "Add local mod" (or the
+   button with a folder and a plus), and pick the @Atlas_<<CLS>> folder you just copied. Tick it so it loads.
+4. To walk around alone you need a local server or Atlas's Play button. To play with others, see B.
 
 
-B. RUN IT ON A SERVER
----------------------
-1. Copy "1 - Mod\\@Atlas_{cls}" into the server's root folder (next to DayZServer_x64.exe).
-2. Copy "2 - Server\\keys\\*.bikey" into the server's "keys" folder (the server checks the mod's signature with it).
-3. Copy "2 - Server\\mpmissions\\dayzOffline.{cls}" into the server's "mpmissions" folder.
-4. In serverDZ.cfg, inside class Missions > class DayZ, set:   template = "dayzOffline.{cls}";
-5. Start the server with the mod on its command line:   -mod=@Atlas_{cls}
-   (with other mods too:  -mod=@CF;@Atlas_{cls}  - separate them with semicolons).
-6. Players need the same mod. Once it is on the Workshop (section C), they subscribe and the launcher loads it.
-Loot: the mission starts with no loot buildings. Buildings you add later with an editor have to be exported
-from the game before loot spawns in them (the README inside the mission folder explains it).
+=====================================================================================================
+B. PUT IT ON A SERVER
+=====================================================================================================
+You need: a DayZ server (your own PC with "DayZ Server" from Steam Tools, or a rented server with file access).
+In the server's main folder (where DayZServer_x64.exe is) you will see folders like "keys", "mpmissions"
+and a file called serverDZ.cfg.
+
+1. MOD: copy  1 - Mod\@Atlas_<<CLS>>  into the server's main folder.
+2. KEY: open  2 - Server\keys  and copy the .bikey file into the server's "keys" folder.
+   (Without it the server kicks players with a "signature" error.)
+3. MISSION: copy  2 - Server\mpmissions\dayzOffline.<<CLS>>  into the server's "mpmissions" folder.
+4. SETTINGS: open serverDZ.cfg in Notepad. Near the bottom find:
+       class Missions
+       {
+           class DayZ
+           {
+               template = "dayzOffline.chernarusplus";
+           };
+       };
+   Change the template line to:   template = "dayzOffline.<<CLS>>";   and save.
+5. START: the server must load the mod. Add this to its start line (start .bat file, or the "command line"
+   / "mods" box of your server host):
+       -mod=@Atlas_<<CLS>>
+   With other mods too, list them all, separated by semicolons:   -mod=@CF;@Atlas_<<CLS>>
+6. Start the server. Players need the same mod: once it is on the Workshop (section C), they subscribe to it
+   and the DayZ Launcher loads it when they join.
+Note: the mission starts with no loot buildings. Buildings you add later with an editor must be exported from
+the game before loot spawns in them; the README inside the mission folder explains how.
 
 
+=====================================================================================================
 C. PUBLISH IT ON THE STEAM WORKSHOP
------------------------------------
-You need DayZ Tools (free on Steam, under Library > Tools).
-1. Open DayZ Tools and start "Publisher".
-2. Choose to publish a new item.
-3. Content folder: pick "1 - Mod\\@Atlas_{cls}" (the folder itself, with Addons, Keys and mod.cpp inside).
-4. Preview picture: "6 - Pictures\\Workshop preview 512.jpg".
-5. Fill in the title, a description, tags (for example: Map, Terrain) and who can see it
-   (start with Private or Friends only to test, then change it to Public).
-6. Press Publish and wait for the upload. Steam opens the new Workshop page when it is done.
-7. To update it later: rebuild the map in Atlas, then in Publisher pick the same item and publish again
-   with the new @Atlas_{cls} folder. The Workshop ID stays the same, so servers and players get the update.
-Before you publish: if you turned on "Add trees and rocks from mods", the map uses models from those mods.
-Only publish if you have the authors' permission to use their assets, and credit them on the Workshop page.
-A map made with vanilla DayZ assets only needs no permission.
+=====================================================================================================
+You need DayZ Tools installed (see "WORDS USED IN THIS FILE").
+Before you publish: if you turned on "Add trees and rocks from mods" in Atlas, this map uses models from those
+mods. Only publish if their authors allow it, and credit them on the Workshop page. A map built with vanilla
+DayZ assets only needs no permission.
+
+1. Start DayZ Tools from Steam. In the launcher window click "Publisher". The Publisher window opens.
+2. Choose to create / publish a NEW item (not update).
+3. Fill in:
+     Title ............ what players will see, e.g.  <<NAME>>
+     Content folder ... click Browse and pick the folder  1 - Mod\@Atlas_<<CLS>>  (the @ folder itself, the
+                        one that has Addons, Keys and mod.cpp inside - not the Addons folder).
+     Preview image .... 6 - Pictures\Workshop preview 512.jpg
+     Description ...... a few lines about the map (size: <<KM>> km; what is on it; credits).
+     Tags ............. tick "Map" / "Terrain" if offered.
+     Visibility ....... start with Private or Friends Only to test it, change to Public when happy.
+4. Click Publish. Wait: big maps take a while. When it is done, Steam opens the new Workshop page. Copy its
+   address: that is what you share.
+5. TEST IT: subscribe to it yourself in Steam, start the DayZ Launcher, and check the mod shows in the MODS tab.
+6. UPDATING LATER: rebuild the map in Atlas (same name), open Publisher, pick your existing item from its list,
+   point it at the new @Atlas_<<CLS>> folder and publish again. The Workshop address stays the same, so players
+   and servers get the update automatically.
 
 
-D. OPEN IT IN TERRAIN BUILDER
------------------------------
-Terrain Builder comes with DayZ Tools. Before you start:
-  - Mount the work drive P: (DayZ Tools launcher).
-  - The game's own models must be on P: (DayZ Tools > Extract Game Data, done once), and so must any mod whose
-    trees or rocks the map uses.
-  - Copy the "DownBadAtlas" folder from "7 - Work drive (P)" onto P:\\ (merge it if P:\\DownBadAtlas is already
-    there). The map is then at P:\\DownBadAtlas\\{cls}: "world" (world config), "data" (ground materials and
-    textures) and "source" (heightmap.asc, satellite.png, mask.png, layers.cfg, and the object files and
-    libraries in source\\terrain_builder). Everything below uses that copy. It must sit exactly there: the
-    ground layer list points at P:\\DownBadAtlas\\{cls}\\data.
-Terrain Builder crashes now and then: save (Ctrl+S) after each step.
+=====================================================================================================
+D. OPEN AND EDIT IT IN TERRAIN BUILDER
+=====================================================================================================
+Terrain Builder is part of DayZ Tools. It is old and a bit fussy: follow the steps in order, and save
+(Ctrl+S) after every step - it can crash. If a menu name is slightly different in your version, look for the
+nearest match: the values in this file are what matter.
 
-1. NEW PROJECT
-   Start Terrain Builder. File > New, then File > Save As and save the project in
-   P:\\DownBadAtlas\\{cls}\\source\\ as {cls}. (A new project is empty: the map's size is set on a mapframe next.)
+STEP 0 - GET THE WORK DRIVE READY (once per PC)
+   a. Start DayZ Tools from Steam. In the launcher window, find the setting for the Work Drive (in the
+      settings / gear menu, or the Tools menu at the top) and mount it. Open "This PC" in Windows: a drive
+      called P: should now be listed. It must be P:, not another letter.
+   b. The game's own models must be on P: so Terrain Builder can show trees, rocks and roads. In the DayZ
+      Tools launcher, run "Extract Game Data" (same menus as above). It takes a while, once.
+      Check: P:\DZ exists and has folders like "plants" and "rocks" in it.
+   c. If the map uses trees or rocks from mods ("Add trees and rocks from mods" was on in Atlas), those mods
+      must be unpacked on P: as well. On the PC that made the map they already are.
 
-2. ADD THE MAPFRAME (this is where the map's size and position go)
-   Mapframes > Add Mapframe. Accept the UTM selection with OK. The Mapframe Properties window opens.
-   (If you do not see the Mapframes panel: Window > Mapframe View.)
-   Location tab:
-     Name:                 {cls}
-     Output root folder:   P:\\DownBadAtlas\\{cls}\\data\\layers
-     Easting:  200000      Northing:  0
-   Samplers tab:
-     Terrain sampler, grid size:          {grid} x {grid}
-     Terrain sampler, cell size:          {cell:g}        (terrain size {size_m} m)
-     Satellite/surface source images, size:  {sat_px} x {sat_px} px      resolution:  {mpp:g} m/px
-     Satellite/surface tiles:             size 512 x 512 px, desired overlap 16 or 32 px
-     Texture layer size:                  {tex:g} m   (the closest the list offers)
-   A red note "Terrain size is not evenly divisible by tile size. Edge tiles may be only partially covered" is
-   normal here and harmless: the edge tiles just run past the map. The game build Atlas made uses the same tiles.
-   The warning triangle on the Processing tab clears once the layers config is set (next).
-   Processing tab:
-     Layers config: click the "..." button and pick P:\\DownBadAtlas\\{cls}\\source\\layers.cfg
-   Press OK.
+STEP 1 - COPY THE MAP'S FOLDER ONTO P:
+   a. Open the folder  7 - Work drive (P)  in this pack. Inside is a folder called DownBadAtlas.
+   b. Copy that DownBadAtlas folder straight onto P:\  (if P:\DownBadAtlas already exists, let Windows merge
+      the folders).
+   c. Check: the folder  P:\DownBadAtlas\<<CLS>>\source  exists and has heightmap.asc, satellite.png,
+      mask.png, layers.cfg and a folder terrain_builder in it. Everything below uses these files.
+   It must be exactly this path: the ground layer list points at P:\DownBadAtlas\<<CLS>>\data.
 
-3. HEIGHTS
-   File > Import > Terrains, and pick P:\\DownBadAtlas\\{cls}\\source\\heightmap.asc
-   (it already starts at Easting 200000, Northing 0).
-   Then right-click the mapframe in the Mapframes panel > Properties > Processing > Rebuild terrain, and Yes.
+STEP 2 - MAKE A NEW PROJECT
+   a. In the DayZ Tools launcher, click "Terrain Builder".
+   b. Top menu: File > New. Nothing visible happens: a new project is empty. That is normal.
+   c. Top menu: File > Save As. Go to P:\DownBadAtlas\<<CLS>>\source  and save it as  <<CLS>>
 
-4. SATELLITE IMAGE AND GROUND MASK
-   File > Import > Images: pick satellite.png, then do the same for mask.png (both in the source folder).
-   If it asks where to put them, use the top-left corner 200000, {size_m} with {mpp:g} m per pixel (or bottom-left
-   200000, 0, if it asks for that corner).
-   Then in the mapframe's Properties > Samplers tab, choose them as the satellite image and the surface mask.
+STEP 3 - ADD THE MAPFRAME (the map's size and position; this is the important one)
+   a. Top menu: Mapframes > Add Mapframe.
+   b. A box about "UTM" may appear: just click OK.
+   c. A window called "Mapframe properties" opens. It has three tabs at the top: Location, Samplers, Processing.
+      Fill them in exactly like this:
 
-5. OBJECT TEMPLATES (the models the objects use)
-   Open the template libraries panel (Window menu if it is hidden), right-click in it and load each library in
-   P:\\DownBadAtlas\\{cls}\\source\\terrain_builder (atlas_trees.tml, atlas_bushes.tml, atlas_rocks.tml,
-   atlas_roads.tml, atlas_water.tml...). They list every model this map uses.
-   If a library will not load in your version of Terrain Builder, make the libraries yourself from the same
-   models: the object files only need template names that match the model file names (t_piceaabies_2fb_summer
-   for t_piceaabies_2fb_summer.p3d, and so on).
+      LOCATION tab
+        Name ...................... <<CLS>>
+        Output root folder ........ P:\DownBadAtlas\<<CLS>>\data\layers
+        Easting ................... 200000
+        Northing .................. 0
 
-6. OBJECTS
-   In the Layers Manager (Window > Layers Manager if hidden): Objects > Add New Layer, name it (trees, rocks...)
-   and select it. Then File > Import > Objects and pick the matching objects_*.txt in source\\terrain_builder.
-   Do this once for each file, each on its own layer. Leave the trees for last: they are by far the biggest file.
-   Each line in those files is  "template name";X;Y;yaw;pitch;roll;scale;relative height;
-   (X already includes the 200000 easting.)
+      SAMPLERS tab
+        Terrain sampler
+          Grid size ............... <<GRID>> x <<GRID>>
+          Cell size (m) ........... <<CELL>>
+          Terrain size (m) ........ shows <<SIZE>> by itself once the two above are right
+        Satellite/Surface (mask) source images
+          Size (px) ............... <<SATPX>> x <<SATPX>>
+          Resolution (m/px) ....... <<MPP>>
+        Satellite/Surface (mask) tiles
+          Size (px) ............... 512 x 512
+          Desired overlap (px) .... 32   (16 also works)
+        Texture layer
+          Size (m) ................ <<TEX>> x <<TEX>>   (or the nearest the list offers)
+        Normal: a red note "Terrain size is not evenly divisible by tile size. Edge tiles may be only partially
+        covered" may show in the middle. It is harmless: the edge tiles run past the map, and the game build
+        Atlas made uses the same tiles.
 
-7. FROM HERE
-   It is a normal Terrain Builder project. To put your changes in the game: in the mapframe's Processing tab,
-   Generate Layers; then File > Export > World and save it as P:\\DownBadAtlas\\{cls}\\world\\{cls}.wrp
-   (replacing the one Atlas made), and pack the world and data folders with Addon Builder as you would any
-   terrain (prefixes DownBadAtlas\\{cls}\\world and DownBadAtlas\\{cls}\\data).
-   Atlas does not read Terrain Builder projects back: to keep working in Atlas, change things there and rebuild.
-   (Menu names can differ a little between Terrain Builder versions. If a step does not match what you see, the
-   values above are what matter.)
+      PROCESSING tab
+        Layers config: click the small "..." button next to it and pick
+            P:\DownBadAtlas\<<CLS>>\source\layers.cfg
+        (The yellow warning triangle on this tab goes away once this is set.)
+
+   d. Click OK. Save (Ctrl+S).
+   Can't see the Mapframes panel later? Top menu: Window > Mapframe View.
+
+STEP 4 - THE HEIGHTS (the shape of the land)
+   a. Top menu: File > Import > Terrains.
+   b. Pick  P:\DownBadAtlas\<<CLS>>\source\heightmap.asc  and confirm. (It already knows it starts at
+      Easting 200000, Northing 0.)
+   c. Now turn it into the terrain: in the Mapframes panel, right-click your mapframe (<<CLS>>) >
+      Properties > Processing tab > click "Rebuild terrain" > Yes. Click OK. Save.
+   Check: the main view shows the land's shape (shaded hills).
+
+STEP 5 - THE SATELLITE IMAGE AND GROUND MASK (the colours and ground textures)
+   a. Top menu: File > Import > Images. Pick  P:\DownBadAtlas\<<CLS>>\source\satellite.png
+   b. If it asks for position and size, use: left edge (Easting) 200000, resolution <<MPP>> m per pixel, and
+      the top edge at <<SIZE>> (Northing) - or the bottom edge at 0 if it asks for the bottom.
+   c. Do the same for  mask.png  (same folder, same numbers).
+   d. In the Mapframes panel, right-click your mapframe > Properties > Samplers tab, and choose satellite.png
+      as the satellite image and mask.png as the surface mask, if it has boxes for them. OK. Save.
+   Check: the satellite picture lines up with the hills (lakes in the hollows, beaches by the sea).
+
+STEP 6 - THE OBJECT TEMPLATES (tells Terrain Builder which 3D model each object is)
+   a. Find the panel that lists template libraries (if hidden: top menu Window, and look for "Templates" or
+      "Template Library").
+   b. Right-click inside it and choose the option to load / add an existing library.
+   c. Load each .tml file in  P:\DownBadAtlas\<<CLS>>\source\terrain_builder :
+      atlas_trees.tml, atlas_bushes.tml, atlas_rocks.tml, atlas_roads.tml, atlas_water.tml (whichever are there).
+   d. Save.
+   If a library refuses to load: make a library yourself in that same panel and add the models it needs
+   (the .p3d files under P:\DZ...). The names just have to match the model file names: the template for
+   t_piceaabies_2fb_summer.p3d must be called t_piceaabies_2fb_summer.
+
+STEP 7 - THE OBJECTS (trees, bushes, rocks, roads, water)
+   Do this once for each objects_*.txt file in  P:\DownBadAtlas\<<CLS>>\source\terrain_builder
+   (rocks, roads, water and bushes first, trees LAST - trees is by far the biggest file and takes longest):
+   a. Open the Layers Manager (if hidden: top menu Window > Layers Manager).
+   b. Under Objects, right-click > Add New Layer. Name it after the file (rocks, roads, water...). Click the
+      new layer so it is selected.
+   c. Top menu: File > Import > Objects. Pick the matching objects_*.txt file.
+   d. If the import box has options, leave them as they are. Confirm. Wait. Save.
+   Check: green/grey markers appear on the map where trees and rocks are.
+   (Each line in these files is:  "template name";X;Y;yaw;pitch;roll;scale;relative height;  with the 200000
+   easting already added to X.)
+
+STEP 8 - SEE IT IN 3D (optional)
+   Terrain Builder can show the map in the game engine ("Buldozer", the clapperboard button on the toolbar).
+   It needs the DayZ game set in Tools > Preferences > Buldozer first; see Bohemia's wiki page
+   "DayZ:Buldozer for Terrain Builder".
+
+STEP 9 - PUT YOUR CHANGES IN THE GAME
+   a. In the mapframe's Properties > Processing tab, click "Generate layers" (makes the ground textures).
+   b. Top menu: File > Export > World. Save it as  P:\DownBadAtlas\<<CLS>>\world\<<CLS>>.wrp
+      (yes, replace the one Atlas made).
+   c. Pack it with Addon Builder (DayZ Tools launcher > Addon Builder): pack the folder
+      P:\DownBadAtlas\<<CLS>>\world  with prefix  DownBadAtlas\<<CLS>>\world,  and the folder
+      P:\DownBadAtlas\<<CLS>>\data   with prefix  DownBadAtlas\<<CLS>>\data,  into the Addons folder of
+      @Atlas_<<CLS>>. Sign them with your key if the mod is used on a server.
+   Note: Atlas does not read Terrain Builder projects back. If you rebuild the map in Atlas, it starts again
+   from Atlas's settings. Choose one: keep editing in Atlas, OR move to Terrain Builder for good.
 
 
-E. AI PATHING
--------------
-Until the map has its own pathing file, infected and animals use a stand-in and do not move properly.
-Double-click "5 - AI pathing\\Make-navmesh-{cls}.bat" and follow the steps it shows, then rebuild in Atlas.
+=====================================================================================================
+E. AI PATHING (so zombies and animals walk properly)
+=====================================================================================================
+Until the map has its own pathing file, zombies and animals use a stand-in and get stuck or walk oddly.
+1. Double-click  5 - AI pathing\Make-navmesh-<<CLS>>.bat
+2. A window opens with four numbered steps. Follow them in order (it starts DayZ Tools for you).
+3. When it says it is done, rebuild the map in DownBad Atlas so the new pathing file goes into the mod.
 
 
-F. LOOT, INFECTED AND ANIMALS
------------------------------
-Open "4 - Economy editor (CE tool)\\{cls}.xml" in the CE tool of DayZ Tools to change loot and spawn zones.
+=====================================================================================================
+F. LOOT, ZOMBIES AND ANIMALS
+=====================================================================================================
+1. Start DayZ Tools, click the CE tool (Central Economy / "DayZ Editor of economy").
+2. Open the project file  4 - Economy editor (CE tool)\<<CLS>>.xml
+3. Change loot, zombie and animal zones, save, and copy the changed files into the server's mission folder
+   (mpmissions\dayzOffline.<<CLS>>).
+
+
+=====================================================================================================
+G. SOMETHING WENT WRONG
+=====================================================================================================
+"Signature" / "kicked" when joining a server .... The server is missing the key: section B, step 2.
+The map does not show in the DayZ Launcher ....... You picked the Addons folder instead of @Atlas_<<CLS>>, or
+                                                  the mod is not ticked in the MODS tab.
+Terrain Builder: "File > New" shows no options .. Normal. The settings are on the mapframe: D, step 3.
+Terrain Builder: terrain stays flat ............. You imported the heightmap but did not "Rebuild terrain":
+                                                  D, step 4c.
+Terrain Builder: satellite in the wrong place .... Check Easting 200000 / Northing 0 on the mapframe's
+                                                  Location tab, and the numbers in D, step 5b.
+Terrain Builder: objects missing or red ......... Their templates are not loaded: D, step 6. And check
+                                                  P:\DZ has the game data: D, step 0b.
+Terrain Builder: models grey or missing in 3D .... The mod those models come from is not on P:: D, step 0c.
+Terrain Builder crashed .......................... Start it again, File > Open your project in
+                                                  P:\DownBadAtlas\<<CLS>>\source, and carry on from the last
+                                                  step you saved.
+Anything else .................................... Ask in the DownBad DayZ Discord, with a screenshot.
 
 
 Made with DownBad Atlas - DownBad DayZ.
