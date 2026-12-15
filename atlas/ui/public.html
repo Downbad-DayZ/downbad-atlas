@@ -197,7 +197,7 @@ footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:w
       <div id="spotSliders"></div>
       <div class="lab">Spot size</div>
       <div class="seg" id="spotSize" style="grid-template-columns:repeat(3,minmax(0,1fr))"></div><p class="hint" id="hint-spotSize"></p>
-      <div class="toggle"><div class="t"><span class="lab">Road routes</span><small>Bare, levelled road beds joining the spots, ready for your own roads</small></div><button class="switch" role="switch" id="spotRoads" aria-label="Road routes"><i></i></button></div>
+      <div class="toggle"><div class="t"><span class="lab">Road routes</span><small>Real roads joining the spots: a paved main road, gravel roads to each spot and dirt country tracks</small></div><button class="switch" role="switch" id="spotRoads" aria-label="Road routes"><i></i></button></div>
       <p class="note" style="margin:0">On the map: click a yellow X to remove it, click open land to add one.</p>
       <p class="note" id="spotNote" hidden style="margin:0"></p>
       <button class="ghost" id="spotsReset">Undo all added and removed spots</button>
@@ -332,12 +332,12 @@ const HINTS = {
 };
 const CLIMATES = [['tropical', 'Tropical'], ['dry', 'Desert'], ['temperate', 'Temperate'], ['northern', 'Northern'], ['snow', 'Snow']];
 const PRESETS = [
-  { id: 'chernarus', name: 'Chernarus', sub: 'Temperate', c: ['#5C703E', '#2E4628', '#787468'], set: { clim: ['temperate'], style: 'coastal', coast: 'normal', beaches: 'normal', mountains: 'rolling', land: 60, height: 380, rugged: 5, forest: 45, spread: 4, ground: 'chernarus', river: true, streams: 3, lakes: 2, lakeSize: 'medium' } },
-  { id: 'livonia', name: 'Livonia', sub: 'Northern', c: ['#4E6436', '#24381F', '#8A7F5E'], set: { clim: ['northern'], style: 'inland', coast: 'smooth', beaches: 'narrow', mountains: 'rolling', land: 100, height: 260, rugged: 4, forest: 60, spread: 3, ground: 'chernarus', river: true, streams: 4, lakes: 5, lakeSize: 'medium' } },
-  { id: 'sakhal', name: 'Sakhal', sub: 'Snow · DLC', c: ['#DDE3E6', '#3F5560', '#7D8A8E'], set: { clim: ['snow'], style: 'island', coast: 'rugged', beaches: 'narrow', mountains: 'massif', land: 55, height: 700, rugged: 7, forest: 25, spread: 5, ground: 'auto', river: false, streams: 4, lakes: 3, lakeSize: 'small' } },
-  { id: 'desert', name: 'Desert', sub: 'Nasdara · DLC', c: ['#D6C08C', '#A0805A', '#6E7A48'], set: { clim: ['dry'], style: 'inland', coast: 'smooth', beaches: 'wide', mountains: 'scattered', land: 100, height: 420, rugged: 6, forest: 10, spread: 7, ground: 'auto', river: false, streams: 2, lakes: 0, lakeSize: 'small' } },
-  { id: 'tropical', name: 'Tropical', sub: 'Jungle · mods', c: ['#3F7A3A', '#1E4A24', '#C9B47E'], set: { clim: ['tropical'], style: 'island', coast: 'rugged', beaches: 'wide', mountains: 'spine', land: 50, height: 600, rugged: 6, forest: 70, spread: 2, ground: 'tropical', river: true, streams: 5, lakes: 1, lakeSize: 'small' } },
-  { id: 'islands', name: 'Islands', sub: 'Many small', c: ['#2E5A62', '#5C703E', '#C9B47E'], set: { clim: ['temperate'], style: 'archipelago', coast: 'rugged', beaches: 'wide', mountains: 'scattered', land: 40, height: 280, rugged: 5, forest: 40, spread: 4, ground: 'auto', river: false, streams: 1, lakes: 0, lakeSize: 'small' } },
+  { id: 'chernarus', name: 'Chernarus', sub: 'Temperate', c: ['#5C703E', '#2E4628', '#787468'], set: { clim: ['temperate'], style: 'coastal', coast: 'normal', beaches: 'normal', mountains: 'rolling', land: 60, height: 380, rugged: 5, forest: 45, smooth: 5, spread: 4, ground: 'chernarus', river: true, streams: 3, lakes: 2, lakeSize: 'medium' } },
+  { id: 'livonia', name: 'Livonia', sub: 'Northern', c: ['#4E6436', '#24381F', '#8A7F5E'], set: { clim: ['northern'], style: 'inland', coast: 'smooth', beaches: 'narrow', mountains: 'rolling', land: 100, height: 260, rugged: 4, forest: 60, smooth: 6, spread: 3, ground: 'chernarus', river: true, streams: 4, lakes: 5, lakeSize: 'medium' } },
+  { id: 'sakhal', name: 'Sakhal', sub: 'Snow · DLC', c: ['#DDE3E6', '#3F5560', '#7D8A8E'], set: { clim: ['snow'], style: 'island', coast: 'rugged', beaches: 'narrow', mountains: 'massif', land: 55, height: 700, rugged: 7, forest: 25, smooth: 4, spread: 5, ground: 'auto', river: false, streams: 4, lakes: 3, lakeSize: 'small' } },
+  { id: 'desert', name: 'Desert', sub: 'Nasdara · DLC', c: ['#D6C08C', '#A0805A', '#6E7A48'], set: { clim: ['dry'], style: 'inland', coast: 'smooth', beaches: 'wide', mountains: 'scattered', land: 100, height: 420, rugged: 6, forest: 10, smooth: 6, spread: 7, ground: 'auto', river: false, streams: 2, lakes: 0, lakeSize: 'small' } },
+  { id: 'tropical', name: 'Tropical', sub: 'Jungle · mods', c: ['#3F7A3A', '#1E4A24', '#C9B47E'], set: { clim: ['tropical'], style: 'island', coast: 'rugged', beaches: 'wide', mountains: 'spine', land: 50, height: 600, rugged: 6, forest: 70, smooth: 4, spread: 2, ground: 'tropical', river: true, streams: 5, lakes: 1, lakeSize: 'small' } },
+  { id: 'islands', name: 'Islands', sub: 'Many small', c: ['#2E5A62', '#5C703E', '#C9B47E'], set: { clim: ['temperate'], style: 'archipelago', coast: 'rugged', beaches: 'wide', mountains: 'scattered', land: 40, height: 280, rugged: 5, forest: 40, smooth: 5, spread: 4, ground: 'auto', river: false, streams: 1, lakes: 0, lakeSize: 'small' } },
 ];
 const GROUND_SWATCH = {
   temperate: [['Meadow', '#6E8446'], ['Forest floor', '#3E4A2A'], ['Rock', '#7A776C'], ['Beach', '#C2AF84']],
@@ -356,7 +356,7 @@ const TREE_MIX = {
 
 const S = { preset: 'chernarus', clim: ['temperate'], size: 5120, style: 'coastal', coast: 'normal', beaches: 'normal', fine: false,
   mountains: 'rolling', land: 60, height: 380, rugged: 5, rocksAmt: 1.0, river: true, streams: 3, lakes: 2,
-  ground: 'chernarus', forest: 45, spread: 4, lakeSize: 'medium', trees: true, rocks: true, mods: false, layer: 'terrain', view: 'map',
+  ground: 'chernarus', forest: 45, spread: 4, smooth: 5, lakeSize: 'medium', trees: true, rocks: true, mods: false, layer: 'terrain', view: 'map',
   spotsOn: false, spotCount: 10, spotSize: 'medium', spotRoads: false, removed: [], added: [], sculpt: [], brush: 'raise', bSize: 150, bStr: 5, seed: 1 + Math.floor(Math.random() * 99998), name: 'New Map' };
 let STATUS = null, LAST = null, BUILT = null;
 
@@ -388,6 +388,7 @@ function buildSliders() {
   SL.push(slider($('terrainSliders'), 'land', 'Land coverage', 10, 100, 1, (v) => v + '%', 'How much of the map is land. The rest is sea.'));
   SL.push(slider($('terrainSliders'), 'height', 'Highest peak', 60, 1200, 10, (v) => v + ' m', 'How tall the tallest mountain is above the sea.'));
   SL.push(slider($('terrainSliders'), 'rugged', 'Ruggedness', 0, 10, 1, (v) => v + ' / 10', 'Low: smooth, rounded hills. High: rough, broken ground and gullies.'));
+  SL.push(slider($('terrainSliders'), 'smooth', 'Smoothing', 0, 10, 1, (v) => v === 0 ? 'Off' : v <= 3 ? 'Light' : v <= 6 ? 'Natural' : 'Very smooth', 'Wears down small bumps and lumps, the way weather softens real hills. Big shapes stay.'));
   SL.push(slider($('terrainSliders'), 'rocksAmt', 'Rock outcrops', 0, 2, 0.1, (v) => v === 0 ? 'None' : v < 0.7 ? 'Few' : v <= 1.3 ? 'Normal' : 'Many', 'Bare rock showing on steep slopes and cliffs.'));
   SL.push(slider($('waterSliders'), 'streams', 'Streams', 0, 12, 1, (v) => v ? String(v) : 'None', 'Small streams running downhill to the sea, a lake or off the map.'));
   SL.push(slider($('waterSliders'), 'lakes', 'Lakes', 0, 12, 1, (v) => v ? String(v) : 'None', 'Lakes in hollows in the hills, with real water in the game.'));
@@ -457,7 +458,7 @@ const fmtKm = (m) => (m / 1024 % 1 ? (m / 1024).toFixed(1) : m / 1024) + ' km';
 
 function spec() {
   const t = { style: S.style, coast: S.coast, beaches: S.beaches, mountains: S.mountains, river: S.river,
-    land_percent: S.land, max_height_m: S.height, ruggedness: S.rugged, forest_percent: S.trees ? S.forest : 0, tree_spread: S.spread,
+    land_percent: S.land, max_height_m: S.height, ruggedness: S.rugged, smoothing: S.smooth, forest_percent: S.trees ? S.forest : 0, tree_spread: S.spread,
     biome: S.clim[0], gen: 2 };
   if (S.clim.length > 1) t.biomes = S.clim.slice();
   if (S.ground !== 'auto') t.ground = S.ground;
@@ -565,7 +566,7 @@ $('surprise').onclick = () => {
   Object.assign(S, { preset: '', clim: [clim], style, coast: pick(COASTS)[0], beaches: pick(BEACHES)[0], mountains: pick(MOUNTS)[0],
     land: style === 'inland' ? 100 : style === 'archipelago' ? rnd(25, 50) : rnd(40, 75), height: rnd(180, 900, 10), rugged: rnd(2, 8),
     rocksAmt: rnd(5, 15) / 10, river: Math.random() < 0.6, streams: rnd(0, 8), lakes: rnd(0, 6), lakeSize: pick(['small', 'medium', 'large']),
-    forest: clim === 'dry' ? rnd(5, 20) : rnd(25, 70), spread: rnd(1, 8), ground: 'auto', seed: 1 + Math.floor(Math.random() * 99998) });
+    forest: clim === 'dry' ? rnd(5, 20) : rnd(25, 70), spread: rnd(1, 8), smooth: rnd(2, 8), ground: 'auto', seed: 1 + Math.floor(Math.random() * 99998) });
   SL.forEach((x) => x.sync()); render(); changed(); toast('New random map. Press it again for another.');
 };
 $('spotsReset').onclick = () => { S.removed = []; S.added = []; changed(); };
@@ -690,7 +691,7 @@ $('quitBtn').onclick = async () => { const r = await api('/api/quit', {}); if (r
 $('dice').onclick = () => { S.seed = 1 + Math.floor(Math.random() * 99998); changed(); };
 $('seed').onchange = () => { const v = parseInt($('seed').value, 10); if (v > 0) { S.seed = v; changed(); } else render(); };
 $('name').onchange = () => { S.name = ($('name').value || 'New Map').replace(/[^\w \-]/g, '').slice(0, 40) || 'New Map'; render(); };
-const CODE_KEYS = ['clim', 'size', 'style', 'coast', 'beaches', 'fine', 'mountains', 'land', 'height', 'rugged', 'rocksAmt', 'river', 'streams', 'lakes', 'ground', 'forest', 'spread', 'lakeSize', 'trees', 'rocks', 'seed', 'spotsOn', 'spotCount', 'spotSize', 'spotRoads', 'removed', 'added', 'sculpt'];
+const CODE_KEYS = ['clim', 'size', 'style', 'coast', 'beaches', 'fine', 'mountains', 'land', 'height', 'rugged', 'rocksAmt', 'river', 'streams', 'lakes', 'ground', 'forest', 'spread', 'lakeSize', 'smooth', 'trees', 'rocks', 'seed', 'spotsOn', 'spotCount', 'spotSize', 'spotRoads', 'removed', 'added', 'sculpt'];
 // map codes: ATLAS2 keeps every setting by name, so codes keep working when settings are added later
 const CODE1_KEYS = ['clim', 'size', 'style', 'coast', 'beaches', 'fine', 'mountains', 'land', 'height', 'rugged', 'rocksAmt', 'river', 'streams', 'lakes', 'ground', 'forest', 'spread', 'trees', 'rocks', 'seed', 'spotsOn', 'spotCount', 'spotSize', 'spotRoads', 'removed', 'added', 'sculpt'];
 $('copyCode').onclick = async () => {

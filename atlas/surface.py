@@ -585,6 +585,7 @@ def render(h, spec, locs, roads, px, log=print, want_classes=True, water_tint=Fa
         if _layout.FIELDS.get("density") is not None and _layout.FIELDS["density"].shape == h.shape:
             wild = _layout.FIELDS
     d_cols = np.clip(((np.arange(px) + 0.5) * mpp / size_m * 255).astype(int), 0, 255)
+    d_cols_f = np.clip((np.arange(px) + 0.5) * mpp / size_m * 255.0, 0, 255)
     # several biomes: which one every pixel belongs to (kept for the ground-texture tiles, see export)
     global LAST_BIO
     from . import nature as _nature
@@ -617,9 +618,11 @@ def render(h, spec, locs, roads, px, log=print, want_classes=True, water_tint=Fa
             is_forest &= ~wet_b
         c[is_forest] = FOREST
         if thin_field is not None:
-            d_rows = np.clip(((size_m - (np.arange(y0, y1) + 0.5) * mpp) / size_m * 255).astype(int), 0, 255)
+            # (blended between its points: looked up square by square it painted the thin forest as blocks)
+            d_rows = np.clip((size_m - (np.arange(y0, y1) + 0.5) * mpp) / size_m * 255.0, 0, 255)
+            tf = upsample_band(thin_field, d_rows, d_cols_f)
             # only the really sparse stretches (under about four trees in ten): fuller forest keeps its dark floor
-            thin = is_forest & (thin_field[np.ix_(d_rows, d_cols)] + j * 0.06 < 0.42)
+            thin = is_forest & (tf + j * 0.06 < 0.42)
             c[thin & (me + j * 0.5 > 0.45)] = TALL
             c[thin & (me + j * 0.5 <= 0.45)] = GRASS
             thin_out[y0:y1] = thin
@@ -707,8 +710,9 @@ def render(h, spec, locs, roads, px, log=print, want_classes=True, water_tint=Fa
         except (TypeError, ValueError, IndexError):
             pass
     for r in roads:
-        if spec.get("land_only") and all_jungle and not spec.get("sand_tracks"):
+        if spec.get("land_only") and all_jungle and not spec.get("sand_tracks") and not (spec.get("spots") or {}).get("roads"):
             break       # jungle maps: no sand tracks between places; roads are painted by hand where they are wanted
+            # (the map generator's building-spot roads are always painted)
         pts = [_w2p(x, z, size_m, px) for x, z in r["points"]]
         land_only = bool(spec.get("land_only"))
         wm = {"main": 11.0, "track": 5.0}.get(r["kind"], 8.0) if land_only else (8.0 if r["kind"] == "main" else 5.0)

@@ -99,9 +99,11 @@ def biome_px(field, px):
     spread = float(np.std(sc)) or 0.1
     mid = fbm(512, beta=2.0, seed=809)
     fine = fbm(512, beta=1.4, seed=811)
-    t = np.linspace(0, 511.999, px).astype(int)               # mid-size patches, the same across the whole map
+    # mid-size patches, the same across the whole map, blended smoothly between their points (looked up square
+    # by square they showed as blocky steps along the border)
+    midb = np.asarray(Image.fromarray(mid.astype(np.float32), mode="F").resize((px, px), Image.BICUBIC), dtype=np.float32)
     k = (np.arange(px) % 512)                                 # fine speckle, repeating every 512 pixels
-    big = big + (mid[np.ix_(t, t)] - 0.5) * 0.28 * spread + (fine[np.ix_(k, k)] - 0.5) * 0.12 * spread
+    big = big + (midb - 0.5) * 0.28 * spread + (fine[np.ix_(k, k)] - 0.5) * 0.12 * spread
     return np.searchsorted(np.asarray(field["cuts"]), big).astype(np.uint8)
 
 

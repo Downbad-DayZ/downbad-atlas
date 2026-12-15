@@ -12,7 +12,7 @@ from . import terrain, locations, roads, surface, export, build, assets
 from . import appdirs as _dirs
 from . import places as _places
 
-VERSION = "1.19.7"
+VERSION = "1.19.8"
 
 
 BIOMES = ("temperate", "northern", "tropical", "dry", "snow", "mods")
@@ -236,6 +236,28 @@ def assign_places(spec):
         l["radius_m"] = places[i]["radius"]
 
 
+def _smooth_land(h, spec, log=print):
+    """The map generator's Smoothing setting (0 to 10): rounds off the small bumps and lumps of the land the way
+    weather wears real hills down, keeping the big shapes, the coastline and the highest peak as they were."""
+    s_ = float(np.clip((spec.get("terrain") or {}).get("smoothing", 0) or 0, 0, 10))
+    if s_ <= 0:
+        return
+    from .noise import box_blur
+    cell = spec["size_m"] / h.shape[0]
+    r = max(1, int(round((10.0 + 4.0 * s_) / cell)))
+    top = float(h.max())
+    soft = box_blur(box_blur(h, r), r)
+    k = min(1.0, 0.3 + 0.07 * s_)
+    land = h > 0
+    out = h + (soft - h) * k
+    out = np.where(land, np.maximum(out, 0.4), h)          # the coast stays where it was: land stays land, sea stays sea
+    new_top = float(out.max())
+    if new_top > 1.0 and top > new_top:                     # and the highest peak keeps its height
+        out = np.where(out > 0, out * (top / new_top), out)
+    h[...] = out.astype(h.dtype)
+    log(f"Terrain: smoothed (setting {s_:.0f} of 10).")
+
+
 def _despike(h, wet=None, log=print, passes=2):
     """Lone spikes and pits: a square (or a thin line of squares) far above or below everything around it is set to
     the middle height of its neighbours. In the game such a square stands up as a sharp spike. Water channels
@@ -384,9 +406,12 @@ def _make_world(spec, log=print):
         log(f"Fine land: one height every {spec['size_m'] / spec['grid']:.1f} m.")
     else:
         h = terrain.generate_heights(spec, log)
+        if spec.get("land_only"):
+            _smooth_land(h, spec, log)
     if (spec.get("terrain") or {}).get("river") and not spec.get("wild"):
         from . import layout as _lay
-        _lay._water(h, spec["size_m"] / h.shape[0], int(spec.get("seed", 1)), log)    # lakes and a river, before places are set out
+        _lay._water(h, spec["size_m"] / h.shape[0], int(spec.get("seed", 1)), log,
+                    meander=bool(spec.get("land_only")))    # lakes and a river, before places are set out
     if _region.active(spec):
         # the region plan: what each part of the land is for, a job for every place and the infrastructure a
         # working region needs; then mountain lakes and streams are cut before places are set out around them

@@ -168,7 +168,7 @@ def reshape_interior(h, spec, log=lambda m: None):
         f"and level plains for the two airfields. The coastline is unchanged.")
 
 
-def _water(h, cell, seed, log):
+def _water(h, cell, seed, log, meander=False):
     """Lakes and a river. Three low inland basins near the island's south-east to north-west line are dug into
     broad uneven lakes, and one river is cut from the south-east coast to the north-west coast through all of
     them, keeping to the lowest ground it can find. Its banks open out as the land rises, never a trench."""
@@ -223,6 +223,8 @@ def _water(h, cell, seed, log):
     made = False
     if len(line) >= 6:
         line = _smooth(_smooth(line))
+        if meander:
+            line = _meander(line, seed, n * cell)
         im = Image.new("L", (n, n), 0)
         ImageDraw.Draw(im).line([(x / cell, (n - 1) - z / cell) for x, z in line], fill=255, width=1)
         reach = int(300.0 / cell)
@@ -247,6 +249,40 @@ def _water(h, cell, seed, log):
         sub = h[y0:y1, x0:x1]
         h[y0:y1, x0:x1] = box_blur(np.minimum(sub, bed), 1)
     log(f"Water: {len(lakes)} lakes" + (" and a river running the whole length of the island through them." if made else "."))
+
+
+def _meander(line, seed, size_m):
+    """A river found on a coarse grid runs in straight reaches with sharp turns. Real rivers swing from side to
+    side: the line is redrawn evenly, pushed out to alternate sides in loops of uneven length (never at its two
+    ends, which stay where they meet the sea or the map's edge), then rounded."""
+    p = np.asarray(line, np.float64)
+    seg = np.hypot(*np.diff(p, axis=0).T)
+    t = np.concatenate([[0.0], np.cumsum(seg)])
+    L = float(t[-1])
+    if L < 600.0:
+        return line
+    u = np.arange(0.0, L, 15.0)
+    x, z = np.interp(u, t, p[:, 0]), np.interp(u, t, p[:, 1])
+    for _ in range(6):        # a softer centre line first, so the loops swing about the valley, not each kink
+        x[1:-1] = (x[:-2] + 2 * x[1:-1] + x[2:]) / 4
+        z[1:-1] = (z[:-2] + 2 * z[1:-1] + z[2:]) / 4
+    dx, dz = np.gradient(x), np.gradient(z)
+    ln = np.hypot(dx, dz) + 1e-9
+    nx, nz = -dz / ln, dx / ln
+    rng = np.random.default_rng(seed + 733)
+    # loops of uneven length: each stretch of about 300 m gets its own wavelength (350 to 750 m), and the
+    # wavelength itself changes smoothly, so the river swings steadily from side to side
+    knots = rng.uniform(350.0, 750.0, int(L / 300.0) + 2)
+    wl = np.interp(u, np.arange(len(knots)) * 300.0, knots)
+    phase = np.cumsum(2 * math.pi * 15.0 / wl) + rng.uniform(0, 6.3)
+    amp = float(np.clip(size_m / 100.0, 40.0, 110.0)) * (0.6 + 0.4 * np.abs(np.sin(u / 1700.0 + rng.uniform(0, 6.3))))
+    taper = np.clip(np.minimum(u, L - u) / 300.0, 0, 1)
+    off = amp * taper * np.sin(phase)
+    x, z = x + nx * off, z + nz * off
+    for _ in range(3):
+        x[1:-1] = (x[:-2] + 2 * x[1:-1] + x[2:]) / 4
+        z[1:-1] = (z[:-2] + 2 * z[1:-1] + z[2:]) / 4
+    return [(float(a), float(b)) for a, b in zip(x, z)]
 
 
 def _join(lines, reach=45.0, back=38.0):

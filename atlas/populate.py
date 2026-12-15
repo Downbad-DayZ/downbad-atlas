@@ -1822,7 +1822,10 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
         return out + [tuple(p) for p in rest]
 
     joins = 0
-    for r in ([] if land_only else sorted(roads, key=lambda r: (-1 if r.get("tier") == "highway" else {"main": 0, "track": 2}.get(r["kind"], 1)))):
+    # the map generator lays real roads too when its building spots ask for them: asphalt along the main road,
+    # gravel to each spot, dirt for the country tracks
+    lay_roads = (not land_only) or bool((spec.get("spots") or {}).get("roads"))
+    for r in ([] if not lay_roads else sorted(roads, key=lambda r: (-1 if r.get("tier") == "highway" else {"main": 0, "track": 2}.get(r["kind"], 1)))):
         kind = r.get("road") if r.get("road") and _pieces(cat, r["road"]) else {"main": "asf2", "track": "mud"}.get(r["kind"], "grav")
         for pts in (_clip_road(r["points"], copied_sites) if copied_sites else [[p for p in r["points"]]]):
             if len(pts) < 2:
@@ -2021,8 +2024,9 @@ def populate(h, spec, locs, roads, forest_mask, cls, library, log, progress=lamb
         for o in spec.get("_own_sites") or []:     # nothing grows or stands on a levelled building spot
             if str(o.get("id", "")).startswith("Y"):
                 occ.mark_disc(float(o["x"]), float(o["z"]), float(o["radius"]) * 1.1)
-        _nature.road_wrecks(objs, cat, occ, roads, all_sites, spec, rng, log)
-        _nature.power_lines(objs, cat, occ, roads, all_sites, spec, rng, log)
+        if not land_only:   # the map generator is land, water, trees and roads only: no wrecks, no power lines
+            _nature.road_wrecks(objs, cat, occ, roads, all_sites, spec, rng, log)
+            _nature.power_lines(objs, cat, occ, roads, all_sites, spec, rng, log)
         _nature.natural_rocks(objs, cat, occ, spec, rng, log, all_sites)
 
     # 3. forests last, so trees keep clear of roads and buildings
