@@ -533,7 +533,11 @@ def _populate(h, spec, locs, roads, forest, cls, library, locations_dir, regener
     by_loc = {}
     for i, t in enumerate(tags):
         by_loc.setdefault(t, []).append(i)
-    keep = [i for i, t in enumerate(tags) if t in ("road", "tree", "bush", "rock", "")]
+    # everything made goes into the world, except each location's own objects, which are added below (they can
+    # be swapped for the location's edited file). This used to be a fixed list from before water, railways,
+    # story props and scatter existed, so those were made and counted but never reached the world.
+    loc_ids = {str(l["id"]) for l in locs}
+    keep = [i for i, t in enumerate(tags) if str(t) not in loc_ids]
     out = [(objs.mats[i], objs.names[i]) for i in keep]
     report = dict(edited=[], drafted=[], unknown={})
     index_path = os.path.join(locations_dir, "index.json") if locations_dir else None
