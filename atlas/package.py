@@ -120,6 +120,7 @@ def make(name, code, settings, paths, job):
 
 def readme(name, cls, size_m, grid, sat_px, info):
     km = size_m / 1000.0 if size_m else 0
+    tex = 30.0 if size_m == 15360 else export.TEX_CELL
     cell = (size_m / grid) if size_m and grid else 0
     mpp = (size_m / sat_px) if size_m and sat_px else 1.0
     return f"""DOWNBAD ATLAS - {name}
@@ -183,36 +184,72 @@ A map made with vanilla DayZ assets only needs no permission.
 
 D. OPEN IT IN TERRAIN BUILDER
 -----------------------------
-Terrain Builder comes with DayZ Tools. Mount the P: drive first (DayZ Tools > Tools > Mount the Work Drive).
-The game's own models must be on P: too (DayZ Tools > Extract Game Data, done once), and so must any mod whose
-trees or rocks the map uses.
-1. Copy the "DownBadAtlas" folder from "7 - Work drive (P)" onto P:\\ (merge it if P:\\DownBadAtlas is already
-   there). The map is then at P:\\DownBadAtlas\\{cls}, with its world config in "world", its ground materials and
-   textures in "data", and its sources in "source". The ground layer list points at those materials, so the
-   folder has to sit exactly there. Everything in "3 - Terrain Builder" is in that source folder too (the object
-   files and libraries in source\\terrain_builder), so the steps below use the copy on P:.
-2. Start Terrain Builder and make a new project (File > New), saving it in P:\\DownBadAtlas\\{cls}\\source\\.
-3. Set the map frame (the project's terrain settings) to match this map:
-     Location:   Easting 200000, Northing 0
-     Terrain grid:   {grid} x {grid}, cell size {cell:g} m   (= {size_m} m across)
-     Satellite / surface mask:   {sat_px} x {sat_px} pixels, {mpp:g} m per pixel
-   Terrain Builder asks for these when you make the project, or under the map frame's properties.
-4. Heights: import "heightmap.asc" (File > Import > Terrain). It is already set to start at Easting 200000.
-5. Ground: import "satellite.png" as the satellite image and "mask.png" as the surface mask, and point the
-   project's layers setting at "layers.cfg" (all three in P:\\DownBadAtlas\\{cls}\\source). The ground materials
-   it lists are in P:\\DownBadAtlas\\{cls}\\data.
-6. Object templates: in the Template Library window, load the libraries in source\\terrain_builder (atlas_trees.tml,
-   atlas_bushes.tml, atlas_rocks.tml, atlas_roads.tml, atlas_water.tml...). They list every model the map uses.
+Terrain Builder comes with DayZ Tools. Before you start:
+  - Mount the work drive P: (DayZ Tools launcher).
+  - The game's own models must be on P: (DayZ Tools > Extract Game Data, done once), and so must any mod whose
+    trees or rocks the map uses.
+  - Copy the "DownBadAtlas" folder from "7 - Work drive (P)" onto P:\\ (merge it if P:\\DownBadAtlas is already
+    there). The map is then at P:\\DownBadAtlas\\{cls}: "world" (world config), "data" (ground materials and
+    textures) and "source" (heightmap.asc, satellite.png, mask.png, layers.cfg, and the object files and
+    libraries in source\\terrain_builder). Everything below uses that copy. It must sit exactly there: the
+    ground layer list points at P:\\DownBadAtlas\\{cls}\\data.
+Terrain Builder crashes now and then: save (Ctrl+S) after each step.
+
+1. NEW PROJECT
+   Start Terrain Builder. File > New, then File > Save As and save the project in
+   P:\\DownBadAtlas\\{cls}\\source\\ as {cls}. (A new project is empty: the map's size is set on a mapframe next.)
+
+2. ADD THE MAPFRAME (this is where the map's size and position go)
+   Mapframes > Add Mapframe. Accept the UTM selection with OK. The Mapframe Properties window opens.
+   (If you do not see the Mapframes panel: Window > Mapframe View.)
+   Location tab:
+     Name:                 {cls}
+     Output root folder:   P:\\DownBadAtlas\\{cls}\\data\\layers
+     Easting:  200000      Northing:  0
+   Samplers tab:
+     Terrain sampler, grid size:          {grid} x {grid}
+     Terrain sampler, cell size:          {cell:g}        (terrain size {size_m} m)
+     Satellite/surface source images, size:  {sat_px} x {sat_px} px      resolution:  {mpp:g} m/px
+     Satellite/surface tiles:             size 512 x 512 px, desired overlap 16 px
+     Texture layer size:                  {tex:g} m   (the closest the list offers)
+   Processing tab:
+     Layers config: click the "..." button and pick P:\\DownBadAtlas\\{cls}\\source\\layers.cfg
+   Press OK.
+
+3. HEIGHTS
+   File > Import > Terrains, and pick P:\\DownBadAtlas\\{cls}\\source\\heightmap.asc
+   (it already starts at Easting 200000, Northing 0).
+   Then right-click the mapframe in the Mapframes panel > Properties > Processing > Rebuild terrain, and Yes.
+
+4. SATELLITE IMAGE AND GROUND MASK
+   File > Import > Images: pick satellite.png, then do the same for mask.png (both in the source folder).
+   If it asks where to put them, use the top-left corner 200000, {size_m} with {mpp:g} m per pixel (or bottom-left
+   200000, 0, if it asks for that corner).
+   Then in the mapframe's Properties > Samplers tab, choose them as the satellite image and the surface mask.
+
+5. OBJECT TEMPLATES (the models the objects use)
+   Open the template libraries panel (Window menu if it is hidden), right-click in it and load each library in
+   P:\\DownBadAtlas\\{cls}\\source\\terrain_builder (atlas_trees.tml, atlas_bushes.tml, atlas_rocks.tml,
+   atlas_roads.tml, atlas_water.tml...). They list every model this map uses.
    If a library will not load in your version of Terrain Builder, make the libraries yourself from the same
    models: the object files only need template names that match the model file names (t_piceaabies_2fb_summer
    for t_piceaabies_2fb_summer.p3d, and so on).
-7. Objects: File > Import > Objects, once for each "objects_*.txt" file in source\\terrain_builder. Each line is
-     "template name";X;Y;yaw;pitch;roll;scale;relative height;
-   (X already includes the 200000 easting.) Import the trees last: they are by far the biggest file.
-8. From here it is a normal Terrain Builder project: edit, then export the world (.wrp) into
-   P:\\DownBadAtlas\\{cls}\\world (replacing {cls}.wrp) and pack the world and data folders with Addon Builder
-   as you would any terrain (prefixes DownBadAtlas\\{cls}\\world and DownBadAtlas\\{cls}\\data). To keep using Atlas for this map instead, change things in Atlas
-   and rebuild there: Atlas does not read Terrain Builder projects back.
+
+6. OBJECTS
+   In the Layers Manager (Window > Layers Manager if hidden): Objects > Add New Layer, name it (trees, rocks...)
+   and select it. Then File > Import > Objects and pick the matching objects_*.txt in source\\terrain_builder.
+   Do this once for each file, each on its own layer. Leave the trees for last: they are by far the biggest file.
+   Each line in those files is  "template name";X;Y;yaw;pitch;roll;scale;relative height;
+   (X already includes the 200000 easting.)
+
+7. FROM HERE
+   It is a normal Terrain Builder project. To put your changes in the game: in the mapframe's Processing tab,
+   Generate Layers; then File > Export > World and save it as P:\\DownBadAtlas\\{cls}\\world\\{cls}.wrp
+   (replacing the one Atlas made), and pack the world and data folders with Addon Builder as you would any
+   terrain (prefixes DownBadAtlas\\{cls}\\world and DownBadAtlas\\{cls}\\data).
+   Atlas does not read Terrain Builder projects back: to keep working in Atlas, change things there and rebuild.
+   (Menu names can differ a little between Terrain Builder versions. If a step does not match what you see, the
+   values above are what matter.)
 
 
 E. AI PATHING
