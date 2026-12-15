@@ -210,8 +210,11 @@ Terrain Builder crashes now and then: save (Ctrl+S) after each step.
      Terrain sampler, grid size:          {grid} x {grid}
      Terrain sampler, cell size:          {cell:g}        (terrain size {size_m} m)
      Satellite/surface source images, size:  {sat_px} x {sat_px} px      resolution:  {mpp:g} m/px
-     Satellite/surface tiles:             size 512 x 512 px, desired overlap 16 px
+     Satellite/surface tiles:             size 512 x 512 px, desired overlap 16 or 32 px
      Texture layer size:                  {tex:g} m   (the closest the list offers)
+   A red note "Terrain size is not evenly divisible by tile size. Edge tiles may be only partially covered" is
+   normal here and harmless: the edge tiles just run past the map. The game build Atlas made uses the same tiles.
+   The warning triangle on the Processing tab clears once the layers config is set (next).
    Processing tab:
      Layers config: click the "..." button and pick P:\\DownBadAtlas\\{cls}\\source\\layers.cfg
    Press OK.
